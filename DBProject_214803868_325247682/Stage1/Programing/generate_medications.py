@@ -37,6 +37,7 @@ with open('insert_medications.sql', 'w', encoding='utf-8') as sql_file:
     safes = ["SAFE-A-01", "SAFE-A-02", "SAFE-B-01", "SAFE-C-99"]
 
     sql_file.write("-- START OF AUTOMATED MEDICATION INSERTS (APPROX. 500 RECORDS)\n\n")
+    
 
     # ==========================================
     # 1. GENERATE REGULAR MEDICATIONS (~200 records)
