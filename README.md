@@ -250,7 +250,7 @@
 * **צורה A:**
   * קוד:
 
-```sql
+```
 SELECT p.ID, p.FirstName, p.LastName, w.WardType,
        COUNT(*) AS prescriptions_count
 FROM PATIENT p
@@ -260,6 +260,7 @@ JOIN SPECIALMED s    ON s.MedicationCode = pr.MedicationCode
 WHERE EXTRACT(YEAR FROM pr.DateIssued) = 2026
 GROUP BY p.ID, p.FirstName, p.LastName, w.WardType
 ORDER BY prescriptions_count DESC, p.LastName;
+```
 
   * צילום הרצה: `
 
