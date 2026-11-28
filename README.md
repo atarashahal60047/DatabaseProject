@@ -244,14 +244,49 @@
 ### 1.1 שאילתות SELECT כפולות (4 שאילתות – שתי צורות לכל שאילתה)
 
 #### שאילתא S1: מטופלים שקיבלו תרופות מיוחדות (`SPECIALMED`) בשנת 2026
-* **תיאור השאילתא:** הצגת מטופלים (מזהה, שם פרטי, שם משפחה, סוג מחלקה ומספר מרשמים) שקיבלו מרשמים לתרופות מיוחדות במהלך שנת 2026, ממוינים לפי כמות המרשמים בסדר יורד.
-* **התאמה למסך GUI:** מסך ניהול מחלקות / מעקב תרופות מיוחדות למטופלים.
+* **תיאור השאילתא:** השאילתא מציגה את כל המטופלים שקיבלו מרשמים לתרופות מיוחדות במהלך שנת 2026.
+עבור כל מטופל מוצגים: מזהה המטופל, שם פרטי, שם משפחה, סוג המחלקה שבה הוא מאושפז, וכמה מרשמים מיוחדים הוא קיבל בסך הכול.
+הרשימה מסודרת מהמטופל שקיבל הכי הרבה מרשמים להכי מעט.
 * **צורה A:**
-  * צילום הרצה: `[לצרף צילום מסך הרצה S1 - צורה A]`
-  * צילום תוצאה (עד 5 שורות): `[לצרף צילום מסך תוצאה S1 - צורה A]`
+  * קוד:
+  -- S1 - Form A
+SELECT p.ID, p.FirstName, p.LastName, w.WardType,
+       COUNT(*) AS prescriptions_count
+FROM PATIENT p
+JOIN WARD w          ON p.WardID = w.WardID
+JOIN PRESCRIPTION pr ON pr.PatientID = p.ID
+JOIN SPECIALMED s    ON s.MedicationCode = pr.MedicationCode
+WHERE EXTRACT(YEAR FROM pr.DateIssued) = 2026
+GROUP BY p.ID, p.FirstName, p.LastName, w.WardType
+ORDER BY prescriptions_count DESC, p.LastName;
+  * צילום הרצה: `
+
+    <img width="458" height="40" alt="image" src="https://github.com/user-attachments/assets/19534092-25a8-4dcd-b8db-03ca9129cb0c" />
+
+  * צילום תוצאה (עד 5 שורות):
+
+    <img width="450" height="121" alt="image" src="https://github.com/user-attachments/assets/a89efeca-78c6-4408-b373-64b513766f2e" />
+
 * **צורה B:**
-  * צילום הרצה: `[לצרף צילום מסך הרצה S1 - צורה B]`
-  * צילום תוצאה (עד 5 שורות): `[לצרף צילום מסך תוצאה S1 - צורה B]`
+  * קוד:
+  -- S1 - Form B
+SELECT p.ID, p.FirstName, p.LastName, w.WardType,
+       COUNT(*) AS prescriptions_count
+FROM PATIENT p
+JOIN WARD w          ON p.WardID = w.WardID
+JOIN PRESCRIPTION pr ON pr.PatientID = p.ID
+WHERE EXTRACT(YEAR FROM pr.DateIssued) = 2026
+  AND pr.MedicationCode IN (SELECT MedicationCode FROM SPECIALMED)
+GROUP BY p.ID, p.FirstName, p.LastName, w.WardType
+ORDER BY prescriptions_count DESC, p.LastName;
+  * צילום הרצה: `
+
+    <img width="457" height="42" alt="image" src="https://github.com/user-attachments/assets/b2e6bdc3-d0c1-4946-bee8-63af9f43cdc8" />
+
+  * צילום תוצאה (עד 5 שורות):
+
+    <img width="446" height="129" alt="image" src="https://github.com/user-attachments/assets/71829593-8007-4697-98b8-0868fa31c6b8" />
+
 * **הבדל בין שתי הצורות ומה יעיל יותר ולמה:** `[נמלא יחד אחרי הרצה ובדיקת יעילות]`
 
 #### שאילתא S2: רופאים שרשמו מרשמים במרץ 2026 ללא מרשמי חירום (`Emergency`) באותו חודש
@@ -263,7 +298,9 @@
 * **צורה B:**
   * צילום הרצה: `[לצרף צילום מסך הרצה S2 - צורה B]`
   * צילום תוצאה (עד 5 שורות): `[לצרף צילום מסך תוצאה S2 - צורה B]`
-* **הבדל בין שתי הצורות ומה יעיל יותר ולמה:** `[נמלא יחד אחרי הרצה ובדיקת יעילות]`
+* **הבדל בין שתי הצורות ומה יעיל יותר ולמה:**
+  * **מה ההבדל ביניהן?** צורה A (`JOIN`) מחברת ישר בין טבלת המרשמים לטבלת התרופות המיוחדות לפי קוד התרופה, בעוד שצורה B (`IN`) קודם מביאה מתוך תת-שאילתא את רשימת קודי התרופות המיוחדות ואז בודקת אם כל מרשם נמצא בתוך הרשימה הזאת.
+  * **מה יותר יעיל ולמה?** צורה A (`JOIN`) יצאה יותר מהירה ויעילה (`29.346 ms` לעומת `41.579 ms` בצורה B בבדיקת `EXPLAIN ANALYZE`). כשעושים `JOIN` ישיר, מסד הנתונים יכול לחבר ולסנן את הטבלאות ישר בצורה יעילה בלי לעבור דרך תת-שאילתא נפרדת שיוצרת רשימת ביניים[cite: 2, 3].
 
 #### שאילתא S3: חלוקה – מטופלים שקיבלו ב-2026 מרשמים מכל רמות הדחיפות
 * **תיאור השאילתא:** הצגת מטופלים (מזהה, שם מלא ומחלקה) שבשנת 2026 קיבלו מרשמים המכסים את כל רמות הדחיפות הקיימות במערכת.
