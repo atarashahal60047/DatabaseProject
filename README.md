@@ -260,6 +260,7 @@ JOIN SPECIALMED s    ON s.MedicationCode = pr.MedicationCode
 WHERE EXTRACT(YEAR FROM pr.DateIssued) = 2026
 GROUP BY p.ID, p.FirstName, p.LastName, w.WardType
 ORDER BY prescriptions_count DESC, p.LastName;
+
   * צילום הרצה: `
 
     <img width="458" height="40" alt="image" src="https://github.com/user-attachments/assets/19534092-25a8-4dcd-b8db-03ca9129cb0c" />
