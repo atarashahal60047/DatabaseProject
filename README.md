@@ -249,7 +249,8 @@
 הרשימה מסודרת מהמטופל שקיבל הכי הרבה מרשמים להכי מעט.
 * **צורה A:**
   * קוד:
-  -- S1 - Form A
+
+```sql
 SELECT p.ID, p.FirstName, p.LastName, w.WardType,
        COUNT(*) AS prescriptions_count
 FROM PATIENT p
