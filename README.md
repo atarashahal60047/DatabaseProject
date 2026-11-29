@@ -731,61 +731,255 @@ ORDER BY recommended_order DESC, m.MedName;
 
 ---
 
-## 3. ROLLBACK ו-COMMIT
+## 8. ROLLBACK
 
-### הדגמת ROLLBACK
-* **מצב בסיס הנתונים לפני השינוי:** `[לצרף צילום]`
-* **מצב בסיס הנתונים לאחר העדכון (לפני ROLLBACK):** `[לצרף צילום]`
-* **ביצוע ROLLBACK ומצב בסיס הנתונים לאחר החזרה לקדמותו:** `[לצרף צילום]`
+**תיאור:** עובד מחסן הזין בטעות הוספה של 200 יחידות לשלוש אצוות במחסן (`InventoryID` 1, 2, 3). לפני שמירת השינוי גילינו את הטעות וביטלנו אותו עם `ROLLBACK`.
 
-### הדגמת COMMIT
-* **מצב בסיס הנתונים לפני השינוי:** `[לצרף צילום]`
-* **מצב בסיס הנתונים לאחר העדכון (לפני COMMIT):** `[לצרף צילום]`
-* **ביצוע COMMIT ומצב בסיס הנתונים לאחר השמירה (ובדיקה חוזרת):** `[לצרף צילום]`
+הקוד נמצא ב־`RollbackCommit.sql` (דוגמה 8).
 
----
+**לפני העדכון** – כמויות המלאי של 3 האצוות, וסך המלאי במחסן (132196):
 
-## 4. אילוצים חדשים (ALTER TABLE) ודוח מוטיבציה ותועלת
+<img width="560" height="255" alt="8 1-before" src="https://github.com/user-attachments/assets/35bfd02d-21d3-4ae1-935a-f76d2ba45613" />
 
-### אילוץ 1
-* **תיאור השינוי (`ALTER TABLE`):** `[נמלא יחד]`
-* **מוטיבציה ותועלת:** `[נמלא יחד]`
-* **ניסיון הכנסת נתונים סותרים ושגיאת הרצה:** `[לצרף צילום שגיאה]`
 
-### אילוץ 2
-* **תיאור השינוי (`ALTER TABLE`):** `[נמלא יחד]`
-* **מוטיבציה ותועלת:** `[נמלא יחד]`
-* **ניסיון הכנסת נתונים סותרים ושגיאת הרצה:** `[לצרף צילום שגיאה]`
 
-### אילוץ 3
-* **תיאור השינוי (`ALTER TABLE`):** `[נמלא יחד]`
-* **מוטיבציה ותועלת:** `[נמלא יחד]`
-* **ניסיון הכנסת נתונים סותרים ושגיאת הרצה:** `[לצרף צילום שגיאה]`
+<img width="237" height="82" alt="8 1-total" src="https://github.com/user-attachments/assets/b9f060e0-7ab4-4883-8e18-c8321e1d0438" />
 
----
 
-## 5. אינדקסים (Indexes), זמני ריצה ודוח מוטיבציה ותועלת
+**הרצת העדכון** (`BEGIN` ואז `UPDATE`):
 
-### אינדקס 1
-* **תיאור האינדקס, מוטיבציה ותועלת:** `[נמלא יחד]`
-* **זמן ריצה לפני הוספת האינדקס:** `[לצרף צילום]`
-* **זמן ריצה אחרי הוספת האינדקס:** `[לצרף צילום]`
-* **הסבר התוצאות:** `[נמלא יחד]`
+<img width="1247" height="630" alt="8 2-update" src="https://github.com/user-attachments/assets/daf658fa-6521-4aab-b7e1-48db57b91481" />
 
-### אינדקס 2
-* **תיאור האינדקס, מוטיבציה ותועלת:** `[נמלא יחד]`
-* **זמן ריצה לפני הוספת האינדקס:** `[לצרף צילום]`
-* **זמן ריצה אחרי הוספת האינדקס:** `[לצרף צילום]`
-* **הסבר התוצאות:** `[נמלא יחד]`
 
-### אינדקס 3
-* **תיאור האינדקס, מוטיבציה ותועלת:** `[נמלא יחד]`
-* **זמן ריצה לפני הוספת האינדקס:** `[לצרף צילום]`
-* **זמן ריצה אחרי הוספת האינדקס:** `[לצרף צילום]`
-* **הסבר התוצאות:** `[נמלא יחד]`
+**אחרי העדכון, לפני `ROLLBACK`** – הכמויות גדלו ב־200 והסך עלה ל־132796:
+
+
+<img width="1237" height="722" alt="8 2-after" src="https://github.com/user-attachments/assets/e3d5f4bc-b4c3-497f-9ccd-089814add616" />
+
+
+<img width="1240" height="687" alt="8 2-total" src="https://github.com/user-attachments/assets/80c28efe-23b3-4a5a-8e81-6e895bbc2d87" />
+
+
+**אחרי `ROLLBACK`** – הכמויות והסך חזרו לערכים המקוריים (122, 455, 368 וסך 132196):
+
+
+<img width="1657" height="897" alt="8 3-after" src="https://github.com/user-attachments/assets/794c0c24-89dc-46f0-900d-cf81b551ebfd" />
+
+
+
+<img width="1512" height="871" alt="8 3-total" src="https://github.com/user-attachments/assets/acf51a04-0a89-42f6-ab43-e8924aa94df5" />
+
+
+**מסקנה:** כל עוד לא בוצע `COMMIT`, השינוי קיים רק בתוך הטרנזקציה. `ROLLBACK` מבטל אותו והמצב חוזר בדיוק למה שהיה.
 
 ---
 
-## 6. גיבוי שלב ב' ו-Tag ב-Git
-* **קובץ גיבוי מעודכן:** `backup2`
-* **Tag לשלב ב':** `[שם התג ב-Git]`
+## 9. COMMIT
+
+**תיאור:** הרוקח מאשר שלושה מרשמים שממתינים (`Pending`) ומעביר אותם לסטטוס `Active` (מרשמים 50003, 50005, 50028). השינוי נשמר עם `COMMIT`.
+
+הקוד נמצא ב־`RollbackCommit.sql` (דוגמה 9).
+
+**לפני העדכון** – הסטטוס של שלושת המרשמים: `Pending`:
+
+
+<img width="1861" height="966" alt="9 1-before" src="https://github.com/user-attachments/assets/38e8e7c3-b272-4f55-b1c9-f120ddd82046" />
+
+
+**הרצת העדכון** (`BEGIN` ואז `UPDATE`):
+
+ 
+ <img width="1062" height="657" alt="9 2-update" src="https://github.com/user-attachments/assets/1ccc82d8-e058-4462-a6ce-54c33bf64a87" />
+
+
+**אחרי העדכון, לפני `COMMIT`** – הסטטוס: `Active`:
+
+<img width="1737" height="877" alt="9 2-after" src="https://github.com/user-attachments/assets/e901e1c4-fe13-41a5-a739-e883e87fb049" />
+
+
+**אחרי `COMMIT`** – הסטטוס נשאר `Active`:
+
+
+<img width="1657" height="801" alt="9 3-after" src="https://github.com/user-attachments/assets/035adcb0-285e-44e7-a991-1b5b3daed556" />
+
+
+**מסקנה:** אחרי `COMMIT` השינוי נשמר סופית בבסיס הנתונים. בהרצה חוזרת של `COMMIT` התקבלה האזהרה `there is no transaction in progress`, כי הטרנזקציה כבר נסגרה והשינוי כבר נשמר.
+
+---
+
+## 10. אילוצים (Constraints)
+
+הקוד נמצא ב־`Constraints.sql`.
+
+### אילוץ 1 – סטטוס מרשם מתוך רשימה סגורה
+
+- **השינוי:**
+  ```sql
+  ALTER TABLE PRESCRIPTION
+  ADD CONSTRAINT chk_prescription_status
+  CHECK (Status IN ('Pending', 'Active', 'Completed', 'Cancelled'));
+  ```
+- **מוטיבציה:** המסכים והשאילתות שלנו מסננים לפי מילים מדויקות (`'Pending'`, `'Cancelled'` ...). אם יוזן סטטוס כמו `'Approved'` או `'pending'` באות קטנה, המרשם פשוט ייעלם מהסינון בלי שאף אחד ישים לב.
+- **תועלת:** שמירה על נתונים אחידים, ושאילתות שנותנות תוצאה נכונה.
+
+
+<img width="1712" height="937" alt="C1-alter" src="https://github.com/user-attachments/assets/ece38e9f-02fd-424b-a6d9-29427054a9ac" />
+
+
+- **ניסיון הכנסה שסותר את האילוץ:** מרשם עם `Status = 'Approved'`.
+- **התוצאה:** שגיאה `violates check constraint "chk_prescription_status"`.
+
+<img width="1592" height="852" alt="C1-error" src="https://github.com/user-attachments/assets/3f21d521-cc34-46bb-9aab-45473eca49df" />
+
+
+### אילוץ 2 – מספר אצווה ייחודי
+
+- **השינוי:**
+  ```sql
+  ALTER TABLE MEDWAREHOUSE
+  ADD CONSTRAINT uq_medwarehouse_batch
+  UNIQUE (BatchNumber);
+  ```
+- **מוטיבציה:** מספר אצווה מזהה אצווה פיזית אחת במחסן. אם שתי רשומות מחזיקות את אותו מספר, אי אפשר לדעת איזו תרופה ואיזה תאריך תפוגה שייכים לה (חשוב במיוחד לאיתור אצווה פגומה).
+- **תועלת:** מניעת כפילויות, ובנוסף PostgreSQL יוצר אוטומטית אינדקס על העמודה, כך שחיפוש לפי אצווה גם יהיה מהיר.
+
+<img width="1730" height="930" alt="C2-alter" src="https://github.com/user-attachments/assets/48ee3af7-5267-487e-8c6a-27b174a738ba" />
+
+
+- **ניסיון הכנסה שסותר את האילוץ:** רשומה חדשה עם `BatchNumber = 'BATCH-2026-B001'` שכבר קיים.
+- **התוצאה:**
+  ```
+  ERROR:  duplicate key value violates unique constraint "uq_medwarehouse_batch"
+  Key (batchnumber)=(BATCH-2026-B001) already exists.
+  SQL state: 23505
+  ```
+
+### אילוץ 3 – סף מינימום חיובי
+
+- **השינוי:**
+  ```sql
+  ALTER TABLE MEDWAREHOUSE
+  ADD CONSTRAINT chk_medwarehouse_threshold
+  CHECK (MinimumThreshold > 0);
+  ```
+  (הפקודה הצליחה: `Query returned successfully`)
+- **מוטיבציה:** התראת "מלאי נמוך" נבדקת לפי `QuantityInStock < MinimumThreshold`. אם הסף הוא 0 או שלילי, ההתראה לעולם לא תופעל.
+- **תועלת:** התראות המלאי (מסך הדשבורד) תמיד יעבדו, והמלצת ההזמנה לא תתבסס על סף חסר משמעות.
+- **ניסיון הכנסה שסותר את האילוץ:** רשומה עם `MinimumThreshold = 0`.
+- **התוצאה:** שגיאה `violates check constraint "chk_medwarehouse_threshold"`.
+
+<img width="1635" height="802" alt="C3-error" src="https://github.com/user-attachments/assets/9ba1e261-8d91-49d9-b471-c754a31bbd32" />
+
+
+### רשימת האילוצים שנוספו
+
+<img width="1822" height="957" alt="constraints-list" src="https://github.com/user-attachments/assets/ea9f188c-f8d8-4db8-ba91-d55a0dfb4ba5" />
+
+
+---
+
+## 11. אינדקסים
+
+הקוד נמצא ב־`Index.sql`. בכל בדיקה הרצנו `EXPLAIN (ANALYZE, BUFFERS)` לפני יצירת האינדקס ואחריה, שלוש פעמים, ורשמנו את זמן ההרצה האחרון (`Execution Time`).
+
+### אינדקס 1 – שנה וחודש של `DateIssued`
+
+```sql
+CREATE INDEX idx_prescription_issued_ym
+ON PRESCRIPTION ((EXTRACT(YEAR FROM DateIssued)), (EXTRACT(MONTH FROM DateIssued)));
+```
+
+- **מוטיבציה:** הרבה מהשאילתות שלנו מסננות לפי שנה וחודש עם `EXTRACT`. אינדקס רגיל על `DateIssued` לא היה עוזר, כי העמודה עטופה בפונקציה. לכן האינדקס נבנה על אותם ביטויים בדיוק.
+- **שאילתת הבדיקה:** התפלגות מרשמים לפי מחלקה באוקטובר 2026 (שאילתא S6).
+
+| | סוג סריקה על PRESCRIPTION | זמן הרצה |
+|---|---|---|
+| לפני | Seq Scan | 12.185 ms |
+| אחרי | Bitmap Index Scan | 1.355 ms |
+
+<img width="1751" height="902" alt="I1-before-query" src="https://github.com/user-attachments/assets/d7ab39b5-0548-4c84-a28e-91044a0b1604" />
+
+
+<img width="1605" height="825" alt="I1-before" src="https://github.com/user-attachments/assets/cecee447-251a-4028-8037-f7210befd4af" />
+
+
+<img width="1591" height="862" alt="I1-create" src="https://github.com/user-attachments/assets/0aaeb333-4248-46d3-bb64-8e0fd91d9308" />
+
+
+<img width="1640" height="772" alt="I1-after" src="https://github.com/user-attachments/assets/bd93ac89-eb4f-4966-8391-a8fba24c002f" />
+
+
+- **הסבר התוצאה:** לפני האינדקס PostgreSQL קרא את כל 20,000 המרשמים, חישב לכל שורה את השנה והחודש, וזרק 18,307 שורות. אחרי האינדקס הוא מגיע ישירות ל־1,693 השורות של אוקטובר 2026. השאילתא הואצה פי 9 בערך.
+
+### אינדקס 2 – `PRESCRIPTION(MedicationCode)`
+
+```sql
+CREATE INDEX idx_prescription_medication
+ON PRESCRIPTION (MedicationCode);
+```
+
+- **מוטיבציה:** PostgreSQL לא יוצר אינדקס אוטומטית על מפתח זר. כל פתיחת "כל המרשמים של תרופה" וכל חיבור בין `MEDICATION` ל־`PRESCRIPTION` (למשל שאילתות S2 ו־S9) צריכים אותו.
+- **שאילתת הבדיקה:** כל המרשמים של תרופה 1395 עם שמות המטופלים.
+
+| | סוג סריקה על PRESCRIPTION | זמן הרצה |
+|---|---|---|
+| לפני | Seq Scan | 2.523 ms |
+| אחרי | Bitmap Index Scan | 0.507 ms |
+
+<img width="1562" height="812" alt="I2-before" src="https://github.com/user-attachments/assets/a3c134dc-164c-422f-8884-9fcdcc28e921" />
+
+
+<img width="1736" height="852" alt="I2-create" src="https://github.com/user-attachments/assets/cdfc0b89-6678-4659-be14-b6d7cecad78c" />
+
+<img width="1156" height="742" alt="I2-after" src="https://github.com/user-attachments/assets/dcc98e31-6bec-46cf-9791-28069b485750" />
+
+
+- **הסבר התוצאה:** התרופה מופיעה ב־62 מרשמים מתוך 20,000, כלומר חלק קטן מאוד מהטבלה. בלי אינדקס נקראת כל הטבלה וזורקים 19,938 שורות, ועם אינדקס נקראות רק 62 השורות הרלוונטיות. השאילתא הואצה פי 5 בערך.
+
+### אינדקס 3 – `DISPENSING(DispenseStatus, DispenseDate)`
+
+```sql
+CREATE INDEX idx_dispensing_status_date
+ON DISPENSING (DispenseStatus, DispenseDate);
+```
+
+- **מוטיבציה:** במסך החלוקה מסננים לפי סטטוס ואז לפי טווח תאריכים, ושאילתות D1, D3 ו־U3 משתמשות באותן שתי עמודות. העמודה עם השוויון (`DispenseStatus`) באה ראשונה והעמודה עם הטווח (`DispenseDate`) שנייה.
+- **שאילתת הבדיקה:** חלוקות מבוטלות בין ינואר למרץ 2026.
+
+| | סוג סריקה על DISPENSING | זמן הרצה |
+|---|---|---|
+| לפני | Seq Scan | 3.829 ms |
+| אחרי | Bitmap Index Scan | 1.261 ms |
+
+
+
+<img width="1541" height="657" alt="I3-before" src="https://github.com/user-attachments/assets/c47822aa-9c71-4ccb-99ef-cf19d9ccf986" />
+
+<img width="1767" height="902" alt="I3-create" src="https://github.com/user-attachments/assets/1e0f800f-63fd-4e20-86c7-90a8b2fd7e84" />
+
+<img width="1220" height="786" alt="I3-after" src="https://github.com/user-attachments/assets/2a5a7731-ae38-46e5-8ad6-74d6f173e41c" />
+
+
+
+
+- **הסבר התוצאה:** האינדקס המורכב מצמצם קודם לפי הסטטוס ואז לפי טווח התאריכים, ולכן נקראות רק 1,004 שורות (כ־5%) במקום כל 20,000, וזורקים 18,996 שורות פחות. השאילתא הואצה פי 3 בערך.
+
+### הערות לתוצאות (חשוב להגנה)
+
+- אינדקס עוזר כשהשאילתא מחזירה **חלק קטן** מהטבלה. אם היא מחזירה חלק גדול, PostgreSQL ימשיך לבחור ב־Seq Scan, וזה תקין.
+- אחרי יצירת אינדקס מריצים `ANALYZE` כדי שהסטטיסטיקות יתעדכנו והאופטימייזר ישתמש בו.
+- בבדיקת אינדקס 3 כתבנו את טווח התאריכים עם `>=` ו־`<`. בשאילתות D1 ו־U3 משתמשים ב־`EXTRACT`, ושם אינדקס רגיל על התאריך לא ישמש.
+- לאינדקס יש מחיר: הוא תופס מקום ומאט מעט `INSERT`, `UPDATE` ו־`DELETE`, ולכן לא יוצרים אינדקס על כל עמודה.
+* **הסבר התוצאות:** `
+* בכל שלוש הבדיקות המעבר מסריקה מלאה של הטבלה לסריקת אינדקס ביטמפ קיצר משמעותית את זמן הביצוע (מפי 3 ועד פי 9 בערך) ואת כמות השורות שנסרקו ונפסלו ללא צורך.
+
+באינדקס הראשון השאילתא הואצה מ־12.185 מילישניות ל־1.355 מילישניות עבור חודש אוקטובר 2026 מתוך 20,000 מרשמים.
+
+באינדקס השני השאילתא הואצה מ־2.523 מילישניות ל־0.507 מילישניות עבור שליפת 62 מרשמים של תרופה 1395 מתוך 20,000 רשומות.
+
+באינדקס השלישי השאילתא המורכבת הואצה מ־3.829 מילישניות ל־1.261 מילישניות על ידי צמצום מוקדם לפי סטטוס וטווח תאריכים (כ־1,004 שורות רלוונטיות מתוך 20,000).
+
+התוצאות ממחישות את חשיבות התאמת האינדקס לאופן הסינון בשאילתא (כולל אינדקס על ביטויי תאריך או סדר עמודות נכון באינדקס מורכב) וביצוע עדכון סטטיסטיקות לאחר היצירה.
+
+---
+
