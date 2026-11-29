@@ -483,35 +483,154 @@ ORDER BY p.LastName, p.FirstName;
 
 ### 1.2 שאילתות SELECT נוספות (4 שאילתות – S5 עד S8)
 
-#### שאילתא S5: רשימת התראות מאוחדת למחסן (מלאי נמוך או תפוגה במחצית הראשונה של 2027)
-* **תיאור השאילתא:** איחוד התראות למחסן התרופות עבור תרופות שבהן המלאי נמוך מסף המינימום או שתאריך התפוגה שלהן חל בינואר–יוני 2027, כולל סוג ההתראה, שם התרופה, מינון, כמות במלאי ותאריך תפוגה.
+#### שאילתא S5:
+* **תיאור השאילתא:** השאילתא מציגה דוח התראות מלאי עבור בית המרקחת, שמאחד שתי סוגי התראות על תרופות (MEDICATION ו-MEDWAREHOUSE): מלאי נמוך מהסף המינימלי ותרופות שמועד התפוגה שלהן קרוב.
+*  **קוד:**
+
+```
+SELECT 'Low stock' AS alert_type, m.MedName, m.Dosage,
+       w.QuantityInStock, w.ExpirationDate
+FROM MEDICATION m
+JOIN MEDWAREHOUSE w ON w.InventoryID = m.InventoryID
+WHERE w.QuantityInStock < w.MinimumThreshold
+UNION
+SELECT 'Expiring soon' AS alert_type, m.MedName, m.Dosage,
+       w.QuantityInStock, w.ExpirationDate
+FROM MEDICATION m
+JOIN MEDWAREHOUSE w ON w.InventoryID = m.InventoryID
+WHERE EXTRACT(YEAR FROM w.ExpirationDate) = 2027
+  AND EXTRACT(MONTH FROM w.ExpirationDate) <= 6
+ORDER BY alert_type, ExpirationDate, MedName;
+```
+
 * **צילום הרצה:** `
 
 <img width="454" height="43" alt="image" src="https://github.com/user-attachments/assets/6837cc07-8cec-4912-883c-5b1a7945a9c1" />
 
-* **צילום תוצאה (עד 5 שורות):** `[לצרף צילום מסך תוצאה S5]`
+* **צילום תוצאה (עד 5 שורות):**
 
-#### שאילתא S6: 3 הרופאים המובילים בכמות מרשמים ב-2026 בכל התמחות
-* **תיאור השאילתא:** דירוג הרופאים בתוך כל התמחות לפי מספר המרשמים שרשמו בשנת 2026 והצגת המקומות 1 עד 3 בכל התמחות.
+  <img width="454" height="122" alt="image" src="https://github.com/user-attachments/assets/565e64c2-550a-4234-ab3b-04c080a5c394" />
+
+
+#### שאילתא S6:
+* **תיאור השאילתא:** השאילתא מציגה דוח השוואתי של כמות המרשמים שניתנו בכל מחלקה (WARD) במהלך חודש אוקטובר 2026, כולל אחוז מכלל המרשמים באותו חודש ודירוג המחלקות מהגבוהה לנמוכה.
+* **קוד:**
+
+```
+SELECT w.WardID, w.WardType,
+       COUNT(*)                                          AS prescriptions_count,
+       ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 1) AS percent_of_all,
+       RANK() OVER (ORDER BY COUNT(*) DESC)              AS ward_rank
+FROM WARD w
+JOIN PATIENT p       ON p.WardID = w.WardID
+JOIN PRESCRIPTION pr ON pr.PatientID = p.ID
+WHERE EXTRACT(YEAR  FROM pr.DateIssued) = 2026
+  AND EXTRACT(MONTH FROM pr.DateIssued) = 10
+GROUP BY w.WardID, w.WardType
+ORDER BY ward_rank, w.WardType;
+```
+
 * **צילום הרצה:**
 
 <img width="454" height="43" alt="image" src="https://github.com/user-attachments/assets/f8f66d93-7411-4ece-b6ff-0265ca6f508f" />
 
-* **צילום תוצאה (עד 5 שורות):** `[לצרף צילום מסך תוצאה S6]`
+* **צילום תוצאה (עד 5 שורות):**
 
-#### שאילתא S7: סיכום מחלקות (כולל מחלקות ללא מרשמי חירום) בימים 1–15 של מרץ 2026
-* **תיאור השאילתא:** הצגת כל המחלקות בבית החולים (כולל מחלקות ללא מרשמי חירום), קומה, מספר מטופלים ומספר מרשמי חירום שהונפקו למטופליהן בימים 1–15 במרץ 2026.
+  <img width="464" height="176" alt="image" src="https://github.com/user-attachments/assets/93ef9c59-e4d9-4b29-ac39-ece2f17de2ab" />
+
+
+#### שאילתא S7: 
+* **תיאור השאילתא:** השאילתא מציגה לכל מחלקה בבית החולים (WARD) את מספר המטופלים הייחודיים שמשויכים אליה ואת מספר מרשמי החירום (Emergency) שהונפקו עבורם ב-15 הימים הראשונים של מרץ 2026, כולל מחלקות שאין בהן כלל מרשמי חירום בתקופה הזו.
+* **קוד:**
+
+```
+SELECT w.WardID, w.WardType, w.Floor,
+       COUNT(DISTINCT p.ID)         AS patients_count,
+       COUNT(pr.PrescriptionCode)   AS emergency_prescriptions
+FROM WARD w
+LEFT JOIN PATIENT p       ON p.WardID = w.WardID
+LEFT JOIN PRESCRIPTION pr ON pr.PatientID = p.ID
+                         AND pr.UrgencyStatus = 'Emergency'
+                         AND EXTRACT(YEAR FROM pr.DateIssued) = 2026
+                         AND EXTRACT(MONTH FROM pr.DateIssued) = 3
+                         AND EXTRACT(DAY FROM pr.DateIssued) <= 15
+GROUP BY w.WardID, w.WardType, w.Floor
+ORDER BY emergency_prescriptions DESC, w.WardType;
+```
+
 * **צילום הרצה:** `
 
 <img width="454" height="43" alt="image" src="https://github.com/user-attachments/assets/8d41c674-2fa9-4054-ac73-e75fb6bf302a" />
 
-* **צילום תוצאה (עד 5 שורות):** `[לצרף צילום מסך תוצאה S7]`
+* **צילום תוצאה (עד 5 שורות):**
 
-#### שאילתא S8: רוקחים בעלי פעילות חודשית מעל הממוצע ב-2026 ואחוז השלמה
-* **תיאור השאילתא:** הצגת רוקחים וחודשים בשנת 2026 שבהם מספר הניפוקים של הרוקח גבוה מהממוצע החודשי לרוקח ב-2026, כולל סך ניפוקים, מושלמים, מבוטלים ואחוז ההשלמה.
-* **התאמה למסך GUI:** מסך ביצועי בית מרקחת ורוקחים.
-* **צילום הרצה:** `[לצרף צילום מסך הרצה S8]`
-* **צילום תוצאה (עד 5 שורות):** `[לצרף צילום מסך תוצאה S8]`
+  <img width="456" height="183" alt="image" src="https://github.com/user-attachments/assets/d6f79fe1-f4b0-432f-a9a7-ae3df94fa222" />
+
+
+#### שאילתא S8: 
+* **תיאור השאילתא:** השאילתא מציגה דוח סיכום של פעולות הניפוק (DISPENSING) שבוצעו במהלך חודש אוקטובר 2026, מחולק לפי מחלקה (WARD), כולל פירוט לפי כל סטטוס ניפוק ואחוז ההשלמה בכל מחלקה
+* **קוד:**
+
+```
+SELECT w.WardID, w.WardType,
+       COUNT(*) AS dispensings_count,
+       SUM(CASE WHEN d.DispenseStatus = 'Pending Verification' THEN 1 ELSE 0 END) AS pending_verification,
+       SUM(CASE WHEN d.DispenseStatus = 'Ready for Pickup'     THEN 1 ELSE 0 END) AS ready_for_pickup,
+       SUM(CASE WHEN d.DispenseStatus = 'Partially Dispensed'  THEN 1 ELSE 0 END) AS partially_dispensed,
+       SUM(CASE WHEN d.DispenseStatus = 'Completed'            THEN 1 ELSE 0 END) AS completed,
+       SUM(CASE WHEN d.DispenseStatus = 'Cancelled'            THEN 1 ELSE 0 END) AS cancelled,
+       ROUND(100.0 * SUM(CASE WHEN d.DispenseStatus = 'Completed' THEN 1 ELSE 0 END)
+             / COUNT(*), 1) AS completion_percent
+FROM DISPENSING d
+JOIN PRESCRIPTION pr ON pr.DispenseID = d.DispenseID
+JOIN PATIENT p       ON p.ID = pr.PatientID
+JOIN WARD w          ON w.WardID = p.WardID
+WHERE EXTRACT(YEAR  FROM d.DispenseDate) = 2026
+  AND EXTRACT(MONTH FROM d.DispenseDate) = 10
+GROUP BY w.WardID, w.WardType
+ORDER BY dispensings_count DESC, w.WardType;
+```
+* **צילום הרצה:**
+  <img width="454" height="43" alt="image" src="https://github.com/user-attachments/assets/8d41c674-2fa9-4054-ac73-e75fb6bf302a" />
+  
+* **צילום תוצאה (עד 5 שורות):** `
+
+  <img width="463" height="187" alt="image" src="https://github.com/user-attachments/assets/797bc7dc-7a49-402c-ba96-96b6cab42cdb" />
+
+
+  
+#### שאילתא S9:
+* **תיאור השאילתא:** השאילתא (S9 – בונוס) מחשבת כמות מומלצת להזמנה עבור כל תרופה שנמצאת במחסן (MEDICATION ו-MEDWAREHOUSE), על בסיס כמות הבקשות במרשמים (PRESCRIPTION) בשלושת החודשים המלאים האחרונים.
+* **קוד:**
+
+```
+SELECT m.MedicationCode, m.MedName, m.Dosage, w.QuantityInStock,
+       SUM(CASE WHEN EXTRACT(MONTH FROM pr.DateIssued) =
+                     EXTRACT(MONTH FROM CURRENT_DATE - INTERVAL '3 months')
+                THEN pr.QuantityRequested ELSE 0 END) AS three_months_ago,
+       SUM(CASE WHEN EXTRACT(MONTH FROM pr.DateIssued) =
+                     EXTRACT(MONTH FROM CURRENT_DATE - INTERVAL '2 months')
+                THEN pr.QuantityRequested ELSE 0 END) AS two_months_ago,
+       SUM(CASE WHEN EXTRACT(MONTH FROM pr.DateIssued) =
+                     EXTRACT(MONTH FROM CURRENT_DATE - INTERVAL '1 month')
+                THEN pr.QuantityRequested ELSE 0 END) AS last_month,
+       COALESCE(SUM(pr.QuantityRequested), 0)                  AS total_last_3_months,
+       CEIL(COALESCE(SUM(pr.QuantityRequested), 0) / 3.0)      AS recommended_order
+FROM MEDICATION m
+JOIN MEDWAREHOUSE w ON w.InventoryID = m.InventoryID
+LEFT JOIN PRESCRIPTION pr ON pr.MedicationCode = m.MedicationCode
+                         AND pr.DateIssued >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '3 months'
+                         AND pr.DateIssued <  DATE_TRUNC('month', CURRENT_DATE)
+GROUP BY m.MedicationCode, m.MedName, m.Dosage, w.QuantityInStock
+ORDER BY recommended_order DESC, m.MedName;
+```
+* **צילום הרצה:**
+  <img width="454" height="43" alt="image" src="https://github.com/user-attachments/assets/8d41c674-2fa9-4054-ac73-e75fb6bf302a" />
+  
+* **צילום תוצאה (עד 5 שורות):**
+
+  <img width="458" height="185" alt="image" src="https://github.com/user-attachments/assets/f069158c-94e6-4fb1-a1fe-4fd6a3d782c3" />
+
 
 ---
 
@@ -520,44 +639,95 @@ ORDER BY p.LastName, p.FirstName;
 ### 2.1 שאילתות DELETE (3 שאילתות)
 
 #### שאילתא D1
-* **תיאור השאילתא:** מחיקת שורות משיכת מלאי המשויכות לניפוקים מבוטלים שנופקו בינואר–מרץ 2026.
-* **צילום בסיס הנתונים לפני העדכון:** `[לצרף צילום לפני D1]`
-* **צילום הרצה:** `[לצרף צילום הרצה D1]`
-* **צילום בסיס הנתונים אחרי העדכון:** `[לצרף צילום אחרי D1]`
+* **תיאור השאילתא:** השאילתא מוחקת מטבלת הקשר המקשרת בין ניפוקים למלאי במחסן את כל הרשומות שמשויכות לפעולות ניפוק שסטטוס שלהן מבוטל ותאריך הניפוק שלהן חל בין ינואר למרץ 2026.
+* **צילום בסיס הנתונים לפני העדכון:** `
+
+  <img width="156" height="92" alt="image" src="https://github.com/user-attachments/assets/4f3d1d55-c5c5-49af-b7a1-8d166218298a" />
+
+* **צילום הרצה:** `
+
+  <img width="456" height="132" alt="image" src="https://github.com/user-attachments/assets/a8b825f8-325c-4bce-ad93-a02ad007ac6f" />
+
+* **צילום בסיס הנתונים אחרי העדכון:** `
+
+  <img width="153" height="46" alt="image" src="https://github.com/user-attachments/assets/9b8d8a39-1ea2-4513-82e8-14550b5a2e23" />
+
 
 #### שאילתא D2
-* **תיאור השאילתא:** מחיקת מרשמים מבוטלים שלא נופקו עבור תרופות רגילות שהונפקו בינואר–פברואר 2026.
-* **צילום בסיס הנתונים לפני העדכון:** `[לצרף צילום לפני D2]`
-* **צילום הרצה:** `[לצרף צילום הרצה D2]`
-* **צילום בסיס הנתונים אחרי העדכון:** `[לצרף צילום אחרי D2]`
+* **תיאור השאילתא:** השאילתא השנייה מוחקת מטבלת המרשמים (PRESCRIPTION) מרשמים מבוטלים (Cancelled) שטרם שויכו לפעולת ניפוק (אין להם מזהה ניפוק), שהונפקו בינואר או פברואר 2026, ושייכים לתרופות רגילות (REGULARMED).
+* **צילום בסיס הנתונים לפני העדכון:** `
+
+  <img width="446" height="211" alt="image" src="https://github.com/user-attachments/assets/667cdf2c-089e-4de4-b807-138ac8b35b92" />
+
+* **צילום הרצה:**
+
+  <img width="451" height="131" alt="image" src="https://github.com/user-attachments/assets/4b911571-2072-46a3-ae82-3891224735bf" />
+
+* **צילום בסיס הנתונים אחרי העדכון:** `
+
+  <img width="454" height="67" alt="image" src="https://github.com/user-attachments/assets/c430e78c-9490-44f4-a35b-faf3de43a089" />
+
 
 #### שאילתא D3
-* **תיאור השאילתא:** מחיקת ניפוקים מבוטלים משנת 2026 שאין אליהם הפניות ממרשמים או ממשיכות מלאי.
-* **צילום בסיס הנתונים לפני העדכון:** `[לצרף צילום לפני D3]`
-* **צילום הרצה:** `[לצרף צילום הרצה D3]`
-* **צילום בסיס הנתונים אחרי העדכון:** `[לצרף צילום אחרי D3]`
+* **תיאור השאילתא:** השאילתא הזו מוחקת מטבלת הניפוקים (DISPENSING) פעולות ניפוק מבוטלות (Cancelled) משנת 2026 שאין להן יותר שום שיוך בטבלת המרשמים (PRESCRIPTION) או בטבלת הוצאת המלאי מהמחסן (DRAWN_FROM).
+* **צילום בסיס הנתונים לפני העדכון:**
+
+  <img width="449" height="124" alt="image" src="https://github.com/user-attachments/assets/d5934ba4-b2a9-4a30-ad42-001b912a6e6f" />
+
+* **צילום הרצה:**
+
+  <img width="452" height="131" alt="image" src="https://github.com/user-attachments/assets/0c11a97f-1fcc-4261-bb1b-1420f7afa651" />
+
+* **צילום בסיס הנתונים אחרי העדכון:**
+  <img width="443" height="44" alt="image" src="https://github.com/user-attachments/assets/f455b613-cf1a-4f18-9b35-61b17791d27a" />
+
 
 ---
 
 ### 2.2 שאילתות UPDATE (3 שאילתות)
 
 #### שאילתא U1
-* **תיאור השאילתא:** עדכון סטטוס מרשמים ממתינים ל"מבוטל" עבור תרופות רגילות שהונפקו בינואר–אפריל 2026.
-* **צילום בסיס הנתונים לפני העדכון:** `[לצרף צילום לפני U1]`
-* **צילום הרצה:** `[לצרף צילום הרצה U1]`
-* **צילום בסיס הנתונים אחרי העדכון:** `[לצרף צילום אחרי U1]`
+* **תיאור השאילתא:** השאילתא מעדכנת בטבלת המרשמים (PRESCRIPTION) את הסטטוס של מרשמים ממתינים (Pending) לסטטוס מבוטל (Cancelled), עבור מרשמים שהונפקו בין ינואר לאפריל 2026 ושייכים לתרופות רגילות (REGULARMED).
+* **צילום בסיס הנתונים לפני העדכון:**
+
+  <img width="392" height="93" alt="image" src="https://github.com/user-attachments/assets/ddc83790-15ba-4ee6-821e-760139f7add8" />
+
+* **צילום הרצה:** `
+
+  <img width="454" height="131" alt="image" src="https://github.com/user-attachments/assets/aafd1d8f-d687-4434-a740-ec5bca2eae2e" />
+
+* **צילום בסיס הנתונים אחרי העדכון:** `
+
+  <img width="388" height="47" alt="image" src="https://github.com/user-attachments/assets/2f0fa4df-9a5e-453d-a58a-79a60bf697a8" />
+
 
 #### שאילתא U2
-* **תיאור השאילתא:** העלאת סף המינימום ב-20% עבור אצוות מחסן של תרופות מיוחדות שפגות תוקף בשנת 2027.
-* **צילום בסיס הנתונים לפני העדכון:** `[לצרף צילום לפני U2]`
-* **צילום הרצה:** `[לצרף צילום הרצה U2]`
-* **צילום בסיס הנתונים אחרי העדכון:** `[לצרף צילום אחרי U2]`
+* **תיאור השאילתא:** השאילתא מעדכנת במחסן התרופות (MEDWAREHOUSE) את סף המינימום (MinimumThreshold) על ידי העלאתו ב-20% (ועיגול למספר שלם באמצעות ROUND), עבור פריטי מלאי שתאריך התפוגה שלהם הוא בשנת 2027 ושמשויכים לתרופות מיוחדות (SPECIALMED).
+* **צילום בסיס הנתונים לפני העדכון:**
+
+  <img width="384" height="96" alt="image" src="https://github.com/user-attachments/assets/8f22591e-bed0-4b1e-8ba5-8b4e2b7d33d0" />
+
+* **צילום הרצה:**
+
+  <img width="452" height="130" alt="image" src="https://github.com/user-attachments/assets/fbd09b9c-c1e2-456f-853a-b366532b5885" />
+
+* **צילום בסיס הנתונים אחרי העדכון:**
+
+  <img width="376" height="98" alt="image" src="https://github.com/user-attachments/assets/a6fa228d-3c10-483f-8765-df932bc94fc6" />
+
 
 #### שאילתא U3
-* **תיאור השאילתא:** עדכון ניפוקים שסומנו כמושלמים בינואר 2026 ל"נופק חלקית" כאשר הכמות שנופקה קטנה מסכום הכמויות המבוקשות במרשמים.
-* **צילום בסיס הנתונים לפני העדכון:** `[לצרף צילום לפני U3]`
-* **צילום הרצה:** `[לצרף צילום הרצה U3]`
-* **צילום בסיס הנתונים אחרי העדכון:** `[לצרף צילום אחרי U3]`
+* **תיאור השאילתא:** השאילתא מתקנת בטבלת הניפוקים (DISPENSING) את הסטטוס של פעולות ניפוק שסומנו בטעות כהושלמו (Completed) לסטטוס נופק חלקית (Partially Dispensed), עבור ניפוקים מחודש ינואר 2026 שבהם הכמות שנופקה בפועל (QuantityDispensed) קטנה מסך הכמות שהתבקשה במרשמים המשויכים אליהם (SUM(pr.QuantityRequested)).
+* **צילום בסיס הנתונים לפני העדכון:** `
+  <img width="379" height="107" alt="image" src="https://github.com/user-attachments/assets/90bd4515-a0ee-41ac-91d5-a71c34224ba1" />
+
+* **צילום הרצה:** `
+* <img width="461" height="162" alt="image" src="https://github.com/user-attachments/assets/b37d7b3d-8cef-424b-b47c-e780f8e5033e" />
+
+* **צילום בסיס הנתונים אחרי העדכון:** `
+
+  <img width="366" height="48" alt="image" src="https://github.com/user-attachments/assets/285c6bdf-ed08-48c4-a2e5-36fd5d0466e7" />
+
 
 ---
 
