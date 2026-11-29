@@ -243,7 +243,7 @@
 
 ### 1.1 שאילתות SELECT כפולות (4 שאילתות – שתי צורות לכל שאילתה)
 
-#### שאילתא S1: מטופלים שקיבלו תרופות מיוחדות (`SPECIALMED`) בשנת 2026
+#### שאילתא S1:
 * **תיאור השאילתא:** השאילתא מציגה את כל המטופלים שקיבלו מרשמים לתרופות מיוחדות במהלך שנת 2026.
 עבור כל מטופל מוצגים: מזהה המטופל, שם פרטי, שם משפחה, סוג המחלקה שבה הוא מאושפז, וכמה מרשמים מיוחדים הוא קיבל בסך הכול.
 הרשימה מסודרת מהמטופל שקיבל הכי הרבה מרשמים להכי מעט.
@@ -272,6 +272,7 @@ ORDER BY prescriptions_count DESC, p.LastName;
 
 * **צורה B:**
   * קוד:
+  ```
   -- S1 - Form B
 SELECT p.ID, p.FirstName, p.LastName, w.WardType,
        COUNT(*) AS prescriptions_count
@@ -282,6 +283,8 @@ WHERE EXTRACT(YEAR FROM pr.DateIssued) = 2026
   AND pr.MedicationCode IN (SELECT MedicationCode FROM SPECIALMED)
 GROUP BY p.ID, p.FirstName, p.LastName, w.WardType
 ORDER BY prescriptions_count DESC, p.LastName;
+```
+
   * צילום הרצה: `
 
     <img width="457" height="42" alt="image" src="https://github.com/user-attachments/assets/b2e6bdc3-d0c1-4946-bee8-63af9f43cdc8" />
@@ -290,42 +293,190 @@ ORDER BY prescriptions_count DESC, p.LastName;
 
     <img width="446" height="129" alt="image" src="https://github.com/user-attachments/assets/71829593-8007-4697-98b8-0868fa31c6b8" />
 
-* **הבדל בין שתי הצורות ומה יעיל יותר ולמה:** `[נמלא יחד אחרי הרצה ובדיקת יעילות]`
-
-#### שאילתא S2: רופאים שרשמו מרשמים במרץ 2026 ללא מרשמי חירום (`Emergency`) באותו חודש
-* **תיאור השאילתא:** הצגת רופאים (מזהה, שם מלא, התמחות וכמות מרשמים במרץ 2026) שהנפיקו מרשמים בחודש מרץ 2026, אך לא רשמו אף מרשם בסטטוס חירום באותו חודש ושנה.
-* **התאמה למסך GUI:** מסך דוחות רופאים / בקרת פעילות מחלקות.
-* **צורה A:**
-  * צילום הרצה: `[לצרף צילום מסך הרצה S2 - צורה A]`
-  * צילום תוצאה (עד 5 שורות): `[לצרף צילום מסך תוצאה S2 - צורה A]`
-* **צורה B:**
-  * צילום הרצה: `[לצרף צילום מסך הרצה S2 - צורה B]`
-  * צילום תוצאה (עד 5 שורות): `[לצרף צילום מסך תוצאה S2 - צורה B]`
 * **הבדל בין שתי הצורות ומה יעיל יותר ולמה:**
   * **מה ההבדל ביניהן?** צורה A (`JOIN`) מחברת ישר בין טבלת המרשמים לטבלת התרופות המיוחדות לפי קוד התרופה, בעוד שצורה B (`IN`) קודם מביאה מתוך תת-שאילתא את רשימת קודי התרופות המיוחדות ואז בודקת אם כל מרשם נמצא בתוך הרשימה הזאת.
   * **מה יותר יעיל ולמה?** צורה A (`JOIN`) יצאה יותר מהירה ויעילה (`29.346 ms` לעומת `41.579 ms` בצורה B בבדיקת `EXPLAIN ANALYZE`). כשעושים `JOIN` ישיר, מסד הנתונים יכול לחבר ולסנן את הטבלאות ישר בצורה יעילה בלי לעבור דרך תת-שאילתא נפרדת שיוצרת רשימת ביניים[cite: 2, 3].
 
-#### שאילתא S3: חלוקה – מטופלים שקיבלו ב-2026 מרשמים מכל רמות הדחיפות
-* **תיאור השאילתא:** הצגת מטופלים (מזהה, שם מלא ומחלקה) שבשנת 2026 קיבלו מרשמים המכסים את כל רמות הדחיפות הקיימות במערכת.
-* **התאמה למסך GUI:** מסך מעקב מקרים מורכבים / תיק מטופל.
-* **צורה A:**
-  * צילום הרצה: `[לצרף צילום מסך הרצה S3 - צורה A]`
-  * צילום תוצאה (עד 5 שורות): `[לצרף צילום מסך תוצאה S3 - צורה A]`
-* **צורה B:**
-  * צילום הרצה: `[לצרף צילום מסך הרצה S3 - צורה B]`
-  * צילום תוצאה (עד 5 שורות): `[לצרף צילום מסך תוצאה S3 - צורה B]`
-* **הבדל בין שתי הצורות ומה יעיל יותר ולמה:** `[נמלא יחד אחרי הרצה ובדיקת יעילות]`
+`
 
-#### שאילתא S4: חיתוך – מטופלים שקיבלו במחצית הראשונה של 2026 גם תרופת קירור (`FRIDGEMED`) וגם תרופה מיוחדת (`SPECIALMED`)
-* **תיאור השאילתא:** הצגת מטופלים (מזהה, שם מלא וטלפון) שקיבלו בחודשים ינואר–יוני 2026 מרשם לתרופה בקירור וגם מרשם לתרופה מיוחדת.
-* **התאמה למסך GUI:** מסך בקרת תרופות רגישות / תיאום טיפול רוקחי.
+#### שאילתא S2:
+* **תיאור השאילתא:** השאילתא מציגה את כל התרופות במערכת שלא הונפק עבורן אף מרשם בחודש אוקטובר 2026, יחד עם פרטי המלאי והתפוגה שלהן במחסן. עבור כל תרופה מוצגים: קוד התרופה, שם התרופה, מינון, מיקום האחסון, הכמות הנוכחית במלאי ותאריך התפוגה, ממוינים לפי תאריך התפוגה מהקרוב לרחוק ולאחר מכן לפי שם התרופה בסדר אלפביתי.
+
 * **צורה A:**
-  * צילום הרצה: `[לצרף צילום מסך הרצה S4 - צורה A]`
-  * צילום תוצאה (עד 5 שורות): `[לצרף צילום מסך תוצאה S4 - צורה A]`
+  *קוד:
+```
+SELECT m.MedicationCode, m.MedName, m.Dosage, m.StorageLocation,
+       w.QuantityInStock, w.ExpirationDate
+FROM MEDICATION m
+JOIN MEDWAREHOUSE w ON w.InventoryID = m.InventoryID
+WHERE m.MedicationCode NOT IN (SELECT pr.MedicationCode
+                               FROM PRESCRIPTION pr
+                               WHERE EXTRACT(YEAR FROM pr.DateIssued) = 2026
+                                 AND EXTRACT(MONTH FROM pr.DateIssued) = 10)
+ORDER BY w.ExpirationDate, m.MedName;
+```
+  * צילום הרצה:
+
+<img width="454" height="43" alt="image" src="https://github.com/user-attachments/assets/013acc9b-7219-495f-a60f-cc3698fe9672" />
+
+  * צילום תוצאה (עד 5 שורות): `
+
+<img width="453" height="180" alt="image" src="https://github.com/user-attachments/assets/dc1d3258-4ab0-4255-8bff-4164fc8dee7b" />
+
 * **צורה B:**
-  * צילום הרצה: `[לצרף צילום מסך הרצה S4 - צורה B]`
-  * צילום תוצאה (עד 5 שורות): `[לצרף צילום מסך תוצאה S4 - צורה B]`
-* **הבדל בין שתי הצורות ומה יעיל יותר ולמה:** `[נמלא יחד אחרי הרצה ובדיקת יעילות]`
+  *קוד:
+```
+SELECT m.MedicationCode, m.MedName, m.Dosage, m.StorageLocation,
+       w.QuantityInStock, w.ExpirationDate
+FROM MEDICATION m
+JOIN MEDWAREHOUSE w ON w.InventoryID = m.InventoryID
+WHERE NOT EXISTS (SELECT 1
+                  FROM PRESCRIPTION pr
+                  WHERE pr.MedicationCode = m.MedicationCode
+                    AND EXTRACT(YEAR FROM pr.DateIssued) = 2026
+                    AND EXTRACT(MONTH FROM pr.DateIssued) = 10)
+ORDER BY w.ExpirationDate, m.MedName;
+```
+  * צילום הרצה: `
+
+<img width="454" height="43" alt="image" src="https://github.com/user-attachments/assets/90ef9bb6-86da-41d9-9d01-16f6589af817" />
+
+  * צילום תוצאה (עד 5 שורות):
+
+<img width="462" height="208" alt="image" src="https://github.com/user-attachments/assets/3d62ed15-9e22-4247-a089-729c820b7695" />
+
+* **הבדל בין שתי הצורות ומה יעיל יותר ולמה:**
+  *מה ההבדל ביניהן? צורה A משתמשת ב-NOT IN עם תת-שאילתא שמחזירה את קודי התרופות שהונפקו באוקטובר 2026, בעוד שצורה B משתמשת ב-NOT EXISTS עם תת-שאילתא מתואמת (Correlated Subquery) שבודקת עבור כל תרופה אם קיים מרשם באוקטובר 2026.   מה יותר יעיל ולמה? בבדיקת הביצועים אצלנו, צורה A (NOT IN) הייתה מהירה יותר (6.433 ms לעומת 25.136 ms בצורה B), מכיוון שתת-השאילתא של NOT IN מחושבת פעם אחת כרשימה ולא מופעלת מחדש כבדיקת קיום מתואמת לכל שורה בנפרד. יחד עם זאת, מבחינת בטיחות לוגית, NOT EXISTS (צורה B) נחשבת בדרך כלל לבטוחה יותר כאשר קיימת אפשרות לערכי NULL בעמודת ההשוואה (שבהם NOT IN עלול להחזיר תוצאה ריקה).  
+
+#### שאילתא S3: 
+* **תיאור השאילתא:** השאילתא מציגה את המחלקות בבית החולים (WARD) שבהן מטופלים קיבלו ב-14 הימים הראשונים של אוקטובר 2026 מרשמים שמכסים את כל סוגי התרופות הקיימים (Regular, Fridge ו-Special).
+* **צורה A:**
+  *קוד:
+```
+WITH med_types AS (
+    SELECT MedicationCode, 'Regular' AS med_type FROM REGULARMED
+    UNION ALL
+    SELECT MedicationCode, 'Fridge'  AS med_type FROM FRIDGEMED
+    UNION ALL
+    SELECT MedicationCode, 'Special' AS med_type FROM SPECIALMED
+)
+SELECT w.WardID, w.WardType, w.Floor, w.Capacity
+FROM WARD w
+WHERE NOT EXISTS (
+        SELECT 1
+        FROM (SELECT DISTINCT med_type FROM med_types) t
+        WHERE NOT EXISTS (
+                SELECT 1
+                FROM PRESCRIPTION pr
+                JOIN PATIENT p    ON p.ID = pr.PatientID
+                JOIN med_types mt ON mt.MedicationCode = pr.MedicationCode
+                WHERE p.WardID = w.WardID
+                  AND mt.med_type = t.med_type
+                  AND EXTRACT(YEAR  FROM pr.DateIssued) = 2026
+                  AND EXTRACT(MONTH FROM pr.DateIssued) = 10
+                  AND EXTRACT(DAY   FROM pr.DateIssued) <= 14))
+ORDER BY w.Floor, w.WardType;
+```
+  * צילום הרצה:
+
+<img width="454" height="43" alt="image" src="https://github.com/user-attachments/assets/0688d148-1399-4e34-b2a4-c23a7e5d142e" />
+
+  * צילום תוצאה (עד 5 שורות):
+
+<img width="296" height="102" alt="image" src="https://github.com/user-attachments/assets/0c9d2a71-6a83-4e63-9d48-1014426ba70b" />
+
+* **צורה B:**
+  *קוד:
+```
+WITH med_types AS (
+    SELECT MedicationCode, 'Regular' AS med_type FROM REGULARMED
+    UNION ALL
+    SELECT MedicationCode, 'Fridge'  AS med_type FROM FRIDGEMED
+    UNION ALL
+    SELECT MedicationCode, 'Special' AS med_type FROM SPECIALMED
+)
+SELECT w.WardID, w.WardType, w.Floor, w.Capacity
+FROM WARD w
+JOIN PATIENT p       ON p.WardID = w.WardID
+JOIN PRESCRIPTION pr ON pr.PatientID = p.ID
+JOIN med_types mt    ON mt.MedicationCode = pr.MedicationCode
+WHERE EXTRACT(YEAR  FROM pr.DateIssued) = 2026
+  AND EXTRACT(MONTH FROM pr.DateIssued) = 10
+  AND EXTRACT(DAY   FROM pr.DateIssued) <= 14
+GROUP BY w.WardID, w.WardType, w.Floor, w.Capacity
+HAVING COUNT(DISTINCT mt.med_type) = (SELECT COUNT(DISTINCT med_type) FROM med_types)
+ORDER BY w.Floor, w.WardType;
+```
+  * צילום הרצה: `
+
+<img width="454" height="43" alt="image" src="https://github.com/user-attachments/assets/935ff2bb-58b6-4d1b-8c4e-6853e80e7e86" />
+
+  * צילום תוצאה (עד 5 שורות):
+
+<img width="294" height="95" alt="image" src="https://github.com/user-attachments/assets/7a70a05a-406b-4857-b858-1984e5cd0b0a" />
+
+* **הבדל בין שתי הצורות ומה יעיל יותר ולמה:**
+  *מה ההבדל ביניהן? צורה A מבצעת חלוקה לוגית בעזרת שני NOT EXISTS מקוננים (בודקת עבור כל מחלקה שאין סוג תרופה שלא ניתן בה), בעוד שצורה B מחברת את הטבלאות ישירות, מקבצת לפי מחלקה (GROUP BY), וסופרת כמה סוגי תרופות שונים (COUNT(DISTINCT)) ניתנו בה לעומת סך הסוגים הקיימים.
+
+מה יותר יעיל ולמה? צורה B (GROUP BY + HAVING) מהירה ויעילה משמעותית (65.797 ms לעומת 247.223 ms בצורה A בבדיקת EXPLAIN ANALYZE). הסיבה היא שבצורה B מסד הנתונים סורק ומחבר את הרשומות במעבר אחד ומבצע אגרגציה יעילה, בעוד שבצורה A נדרשת הרצה מקוננת של תתי-שאילתות עבור כל מחלקה וכל סוג תרופה (שגם הפעילה JIT compilation והאריכה את זמן הריצה)`
+
+#### שאילתא S4: 
+* **תיאור השאילתא:**  השאילתא מציגה את המטופלים שקיבלו במחצית הראשונה של שנת 2026 (חודשים ינואר עד יוני) גם מרשם לתרופה שדורשת קירור (FRIDGEMED) וגם מרשם לתרופה מיוחדת (SPECIALMED).
+* **צורה A:**
+  *קוד:
+```
+SELECT p.ID, p.FirstName, p.LastName, p.Phone
+FROM PATIENT p
+JOIN PRESCRIPTION pr ON pr.PatientID = p.ID
+JOIN FRIDGEMED f     ON f.MedicationCode = pr.MedicationCode
+WHERE EXTRACT(YEAR FROM pr.DateIssued) = 2026
+  AND EXTRACT(MONTH FROM pr.DateIssued) <= 6
+INTERSECT
+SELECT p.ID, p.FirstName, p.LastName, p.Phone
+FROM PATIENT p
+JOIN PRESCRIPTION pr ON pr.PatientID = p.ID
+JOIN SPECIALMED s    ON s.MedicationCode = pr.MedicationCode
+WHERE EXTRACT(YEAR FROM pr.DateIssued) = 2026
+  AND EXTRACT(MONTH FROM pr.DateIssued) <= 6
+ORDER BY LastName, FirstName;
+```
+  * צילום הרצה: `
+
+<img width="454" height="43" alt="image" src="https://github.com/user-attachments/assets/dd50c033-c8f4-4925-8c16-685af25b74b2" />
+
+  * צילום תוצאה (עד 5 שורות): `
+
+<img width="283" height="92" alt="image" src="https://github.com/user-attachments/assets/837cd239-a333-4b76-9cc4-144df3a5f0dc" />
+
+* **צורה B:**
+  *קוד:
+```
+SELECT p.ID, p.FirstName, p.LastName, p.Phone
+FROM PATIENT p
+WHERE p.ID IN (SELECT pr.PatientID
+               FROM PRESCRIPTION pr
+               JOIN FRIDGEMED f ON f.MedicationCode = pr.MedicationCode
+               WHERE EXTRACT(YEAR FROM pr.DateIssued) = 2026
+                 AND EXTRACT(MONTH FROM pr.DateIssued) <= 6)
+  AND p.ID IN (SELECT pr.PatientID
+               FROM PRESCRIPTION pr
+               JOIN SPECIALMED s ON s.MedicationCode = pr.MedicationCode
+               WHERE EXTRACT(YEAR FROM pr.DateIssued) = 2026
+                 AND EXTRACT(MONTH FROM pr.DateIssued) <= 6)
+ORDER BY p.LastName, p.FirstName;
+```
+  * צילום הרצה: `
+
+<img width="454" height="43" alt="image" src="https://github.com/user-attachments/assets/7f1951aa-6001-438b-9c88-f7cb3e78d0a0" />
+
+  * צילום תוצאה (עד 5 שורות): `
+
+<img width="293" height="93" alt="image" src="https://github.com/user-attachments/assets/043d477d-304b-44a9-ab32-32b73ad0d447" />
+
+* **הבדל בין שתי הצורות ומה יעיל יותר ולמה:** `
+  *מה ההבדל ביניהן? צורה A מריצה שתי שאילתות נפרדות ומבצעת ביניהן פעולת חיתוך (INTERSECT) של קבוצות, בעוד שצורה B סורקת את טבלת המטופלים (PATIENT) ומסננת אותם בעזרת שתי תתי-שאילתות IN על טבלת המרשמים.
+
+מה יותר יעיל ולמה? בבדיקת הביצועים אצלנו, צורה A (INTERSECT) הייתה מעט מהירה יותר (22.834 ms לעומת 27.460 ms בצורה B בבדיקת EXPLAIN ANALYZE). הסיבה היא שבצורה A כל תת-קבוצה מחושבת בנפרד באמצעות חיבורים ישירים והחיתוך מתבצע ביעילות על קבוצות תוצאה מצומצמות, בעוד שבצורה B המנוע נדרש לבדוק שייכות מול שתי תתי-שאילתות IN נפרדות.`
 
 ---
 
@@ -333,20 +484,26 @@ ORDER BY prescriptions_count DESC, p.LastName;
 
 #### שאילתא S5: רשימת התראות מאוחדת למחסן (מלאי נמוך או תפוגה במחצית הראשונה של 2027)
 * **תיאור השאילתא:** איחוד התראות למחסן התרופות עבור תרופות שבהן המלאי נמוך מסף המינימום או שתאריך התפוגה שלהן חל בינואר–יוני 2027, כולל סוג ההתראה, שם התרופה, מינון, כמות במלאי ותאריך תפוגה.
-* **התאמה למסך GUI:** מסך התראות ותפעול מחסן תרופות.
-* **צילום הרצה:** `[לצרף צילום מסך הרצה S5]`
+* **צילום הרצה:** `
+
+<img width="454" height="43" alt="image" src="https://github.com/user-attachments/assets/6837cc07-8cec-4912-883c-5b1a7945a9c1" />
+
 * **צילום תוצאה (עד 5 שורות):** `[לצרף צילום מסך תוצאה S5]`
 
 #### שאילתא S6: 3 הרופאים המובילים בכמות מרשמים ב-2026 בכל התמחות
 * **תיאור השאילתא:** דירוג הרופאים בתוך כל התמחות לפי מספר המרשמים שרשמו בשנת 2026 והצגת המקומות 1 עד 3 בכל התמחות.
-* **התאמה למסך GUI:** לוח מחוונים (Dashboard) ודירוג פעילות רופאים לפי התמחות.
-* **צילום הרצה:** `[לצרף צילום מסך הרצה S6]`
+* **צילום הרצה:**
+
+<img width="454" height="43" alt="image" src="https://github.com/user-attachments/assets/f8f66d93-7411-4ece-b6ff-0265ca6f508f" />
+
 * **צילום תוצאה (עד 5 שורות):** `[לצרף צילום מסך תוצאה S6]`
 
 #### שאילתא S7: סיכום מחלקות (כולל מחלקות ללא מרשמי חירום) בימים 1–15 של מרץ 2026
 * **תיאור השאילתא:** הצגת כל המחלקות בבית החולים (כולל מחלקות ללא מרשמי חירום), קומה, מספר מטופלים ומספר מרשמי חירום שהונפקו למטופליהן בימים 1–15 במרץ 2026.
-* **התאמה למסך GUI:** מסך סקירת מחלקות ועומסי חירום.
-* **צילום הרצה:** `[לצרף צילום מסך הרצה S7]`
+* **צילום הרצה:** `
+
+<img width="454" height="43" alt="image" src="https://github.com/user-attachments/assets/8d41c674-2fa9-4054-ac73-e75fb6bf302a" />
+
 * **צילום תוצאה (עד 5 שורות):** `[לצרף צילום מסך תוצאה S7]`
 
 #### שאילתא S8: רוקחים בעלי פעילות חודשית מעל הממוצע ב-2026 ואחוז השלמה
