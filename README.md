@@ -272,8 +272,8 @@ ORDER BY prescriptions_count DESC, p.LastName;
 
 * **צורה B:**
   * קוד:
-  ```
-  -- S1 - Form B
+    
+```
 SELECT p.ID, p.FirstName, p.LastName, w.WardType,
        COUNT(*) AS prescriptions_count
 FROM PATIENT p
@@ -284,6 +284,7 @@ WHERE EXTRACT(YEAR FROM pr.DateIssued) = 2026
 GROUP BY p.ID, p.FirstName, p.LastName, w.WardType
 ORDER BY prescriptions_count DESC, p.LastName;
 ```
+
 
   * צילום הרצה: `
 
