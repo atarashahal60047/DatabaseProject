@@ -192,6 +192,7 @@ GROUP BY w.WardID, w.WardType
 ORDER BY ward_rank, w.WardType;
 
 
+
 -- =====================================================================
 -- Screen: "Main dashboard" - urgent (STAT) prescriptions card, per ward
 -- S7: LEFT JOIN - every ward (even wards with no emergencies): number of
