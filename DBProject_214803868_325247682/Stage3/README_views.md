@@ -37,9 +37,10 @@ SELECT * FROM v_pharmacy_prescriptions LIMIT 10;
 
 </div>
 
-📷 **10 רשומות ממבט בית המרקחת** (`images/view1_pharmacy_select.png`)
+📷 **10 רשומות ממבט בית המרקחת**
 
-![10 רשומות ממבט בית המרקחת](images/view1_pharmacy_select.png)
+<img width="1345" height="876" alt="view1_pharmacy_select" src="https://github.com/user-attachments/assets/7e2977fb-bab4-4eb3-9df3-2c630e84b173" />
+
 
 #### שאילתה 1.1: תרופות בחוסר שיש להן מרשמים פתוחים
 
@@ -62,9 +63,9 @@ ORDER BY total_requested DESC;
 
 **פלט:** 7 תרופות. בראש הרשימה Ketamine 139 עם 475 יחידות מבוקשות.
 
-📷 **פלט שאילתה 1.1** (`images/view1_query1_low_stock.png`)
+📷 **פלט שאילתה 1.1** 
 
-![פלט שאילתה 1.1](images/view1_query1_low_stock.png)
+<img width="1637" height="951" alt="view1_query1_low_stock" src="https://github.com/user-attachments/assets/8bf82a98-9a26-4ed0-bfc1-9fd42d00e70e" />
 
 #### שאילתה 1.2: מרשמי חירום ממתינים לפי מחלקה
 
@@ -85,9 +86,10 @@ ORDER BY emergency_pending DESC;
 
 **פלט:** 20 מחלקות. מחלקה 15 בראש עם 114 מרשמים של 33 מטופלים.
 
-📷 **פלט שאילתה 1.2** (`images/view1_query2_emergency_by_ward.png`)
+📷 **פלט שאילתה 1.2** 
 
-![פלט שאילתה 1.2](images/view1_query2_emergency_by_ward.png)
+<img width="1642" height="917" alt="view1_query2_emergency_by_ward" src="https://github.com/user-attachments/assets/fede1353-d9b1-489c-b008-2c50e3baf87e" />
+
 
 ### מבט 2: `v_lab_results` (אגף המעבדה)
 
@@ -122,9 +124,9 @@ SELECT * FROM v_lab_results LIMIT 10;
 
 </div>
 
-📷 **10 רשומות ממבט המעבדה** (`images/view2_lab_select.png`)
+📷 **10 רשומות ממבט המעבדה** 
+<img width="1827" height="842" alt="view2_lab_select" src="https://github.com/user-attachments/assets/982648b8-f8ba-444b-8f86-9901026bbb8a" />
 
-![10 רשומות ממבט המעבדה](images/view2_lab_select.png)
 
 #### שאילתה 2.1: אחוז התוצאות החריגות לכל בדיקה
 
@@ -146,9 +148,9 @@ ORDER BY abnormal_percent DESC;
 
 **פלט:** 404 שורות. בראש הרשימה HDL Cholesterol עם 22.3% חריגות.
 
-📷 **פלט שאילתה 2.1** (`images/view2_query1_abnormal_percent.png`)
+📷 **פלט שאילתה 2.1**
 
-![פלט שאילתה 2.1](images/view2_query1_abnormal_percent.png)
+<img width="1915" height="900" alt="view2_query1_abnormal_percent" src="https://github.com/user-attachments/assets/740ed28a-c123-423c-982d-c8f30d6649f5" />
 
 #### שאילתה 2.2: עשרת המטופלים עם הכי הרבה תוצאות חריגות
 
@@ -171,8 +173,7 @@ LIMIT 10;
 
 **פלט:** 10 מטופלים, עם עד 11 תוצאות חריגות לכל אחד.
 
-📷 **פלט שאילתה 2.2** (`images/view2_query2_top_patients.png`)
-
-![פלט שאילתה 2.2](images/view2_query2_top_patients.png)
+📷 **פלט שאילתה 2.2** 
+<img width="1911" height="927" alt="view2_query2_top_patients" src="https://github.com/user-attachments/assets/4444ea78-cf59-435e-bc0a-f1e828c94888" />
 
 </div>
