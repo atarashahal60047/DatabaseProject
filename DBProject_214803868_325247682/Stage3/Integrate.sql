@@ -1,11 +1,27 @@
+-- ============================================================
+-- Stage C: integrating the pharmacy system with the laboratory system
+-- The lab data is first loaded into a temporary schema, lab_temp,
+-- and then moved into the public schema.
+-- All commands run as one transaction: if one fails, nothing is saved.
+-- ============================================================
+
 BEGIN;
 
--- 1. הוספת מחלקת מעבדה / מרפאות חוץ ב-ward כדי לשייך אליה מטופלי מעבדה חדשים
+-- ============================================================
+-- Step 1: add a new ward (21) - Outpatient & Lab
+-- Lab patients had no ward, and in our system every patient must have one.
+-- Number 21 was chosen because numbers 1-20 are already taken.
+-- ============================================================
 INSERT INTO public.ward (wardid, floor, wardtype, capacity, headnumid, phone)
-VALUES (11, 0, 'Outpatient & Lab', 200, '000000000', '03-6974000')
+VALUES (21, 0, 'Outpatient & Lab', 200, '000000000', '03-6974000')
 ON CONFLICT (wardid) DO NOTHING;
 
--- 2. מיזוג רופאים מ-lab_temp ל-public.doctor (התאמת doctorid ל-character(9))
+-- ============================================================
+-- Step 2: merge the doctors into our doctor table
+-- The integer ID is converted to a 9-character ID (left-padded with zeros).
+-- A missing phone gets a default value, and an email is built from the name and ID.
+-- A doctor whose ID already exists is not added.
+-- ============================================================
 INSERT INTO public.doctor (doctorid, licensenum, firstname, lastname, specialty, phone, email)
 SELECT 
     LPAD(d.doctorid::text, 9, '0')::character(9),
@@ -18,7 +34,13 @@ SELECT
 FROM lab_temp.doctor d
 ON CONFLICT (doctorid) DO NOTHING;
 
--- 3. מיזוג מטופלים מ-lab_temp ל-public.patient לפי תעודת זהות (9 ספרות) והתאמת פורמט המין
+-- ============================================================
+-- Step 3: merge the patients by national ID number
+-- Gender is converted from M/F to Male/Female; any other or missing value
+-- is stored as Female (our table constraint allows only these two values).
+-- Missing phone and address get default values; patients are assigned to ward 21.
+-- A patient whose ID number already exists is not added.
+-- ============================================================
 INSERT INTO public.patient (id, firstname, lastname, dateofbirth, gender, phone, address, wardid)
 SELECT 
     p.idnumber::character(9),
@@ -32,11 +54,15 @@ SELECT
     END,
     COALESCE(NULLIF(TRIM(p.phone), ''), '050-0000000'),
     'Tel Aviv (Lab Outpatient)',
-    11
+    21
 FROM lab_temp.patient p
 ON CONFLICT (id) DO NOTHING;
 
--- 4. יצירת 6 טבלאות המעבדה הייחודיות בסכמה public
+-- ============================================================
+-- Step 4: create the 6 laboratory tables in the public schema
+-- Test type, lab technician, test order, lab test, test result and alert.
+-- Foreign keys link the test orders to the shared patients and doctors.
+-- ============================================================
 CREATE TABLE public.testtype (
     testtypeid integer PRIMARY KEY,
     testcode character varying NOT NULL,
@@ -95,7 +121,11 @@ CREATE TABLE public.labalert (
     resultid integer NOT NULL REFERENCES public.testresult(resultid)
 );
 
--- 5. העברת הנתונים לטבלאות המעבדה ב-public (תוך המרת patientid ו-doctorid ל-character(9))
+-- ============================================================
+-- Step 5: move the lab data into the new tables
+-- Order matters: parent tables first, then the tables that reference them.
+-- In test orders the internal patient ID is replaced by the national ID number.
+-- ============================================================
 INSERT INTO public.testtype
 SELECT testtypeid, testcode, testname, category, defaultunit
 FROM lab_temp.testtype;
@@ -127,7 +157,9 @@ INSERT INTO public.labalert
 SELECT alertid, severity, message, createdat, status, acknowledgedat, resultid
 FROM lab_temp.labalert;
 
--- 6. מחיקת סכמת העזר הזמנית לאחר שהכל עבר בהצלחה
+-- ============================================================
+-- Step 6: drop the temporary lab_temp schema after the data was moved
+-- ============================================================
 DROP SCHEMA lab_temp CASCADE;
 
 COMMIT;
