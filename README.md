@@ -979,7 +979,284 @@ ON DISPENSING (DispenseStatus, DispenseDate);
 
 באינדקס השלישי השאילתא המורכבת הואצה מ־3.829 מילישניות ל־1.261 מילישניות על ידי צמצום מוקדם לפי סטטוס וטווח תאריכים (כ־1,004 שורות רלוונטיות מתוך 20,000).
 
-התוצאות ממחישות את חשיבות התאמת האינדקס לאופן הסינון בשאילתא (כולל אינדקס על ביטויי תאריך או סדר עמודות נכון באינדקס מורכב) וביצוע עדכון סטטיסטיקות לאחר היצירה.
+התוצאות ממחישות את חשיבות התאמת האינדקס לאופן הסינון בשאילתא (כולל אינדקס על ביטויי תאריך או סדר עמודות נכון באינדקס מורכב) וביצוע עדכון סטטיסטיקות לאחר 
+היצירה.
+
+
+
+
+
+
+# שלב ג' – אינטגרציה ומבטים (Views)
+
+## 1. הקדמה ומטרת השלב
+בשלב זה ביצענו אינטגרציה מלאה בין מערכת ניהול בית החולים ובית המרקחת הקיימת שלנו (hospitalDB) לבין מערכת חיצונית של אגף המעבדות הרפואיות אשר התקבלה מצוות אחר (ויוצאה על ידינו לקובץ lab_dump.sql לצורך תהליך המיזוג).
+
+
+## 2. הינדוס לאחור (Reverse Engineering) – תרשימי DSD ו-ERD של אגף המעבדה
+בשלב הראשון טענו את המערכת של אגף המעבדה (מתוך קובץ ה-dump שיצרנו, lab_dump.sql) לתוך סכמת עזר זמנית (lab_temp) כדי לנתח את מבנה הטבלאות, טיפוסי הנתונים, המפתחות הראשיים (PK) והמפתחות הזרים (FK).
+
+### אלגוריתם ההינדוס לאחור (Reverse Engineering):
+אלגוריתם להנדוס לאחור
+שלב 1 — זיהוי ישויות (Entities): עוברים על כל פקודות CREATE TABLE בסקריפט. כל טבלה שמייצגת אובייקט עצמאי או רשומה מרכזית הופכת לישות ב-ERD (למשל PATIENT = מטופל, DOCTOR = רופא, TESTTYPE = סוג בדיקה, LABTECHNICIAN = טכנאי מעבדה, וכן טבלאות האירועים/הזמנות כמו TESTORDER = הזמנת בדיקה, LABTEST = בדיקת מעבדה, TESTRESULT = תוצאת בדיקה, LABALERT = התראת מעבדה).
+שלב 2 — מיפוי תכונות ומפתחות (Attributes, PK, UK): כל עמודה בטבלה הופכת לתכונה (Attribute) של הישות. עמודת PRIMARY KEY מסומנת כמפתח הראשי שמזהה כל רשומה באופן ייחודי, ועמודות UNIQUE מסומנות כאילוץ ייחודיות (כמו תעודת זהות או מספר רישיון).
+שלב 3 — זיהוי קשרים (Relationships) דרך FOREIGN KEY: כל מפתח זר (FOREIGN KEY) בטבלה ילדה שמצביע על טבלה הורה מייצג קשר בין שתי הישויות.
+שלב 4 — קביעת קרדינליות (1:1 מול 1:N):
+אם על עמודת המפתח הזר קיימת גם מגבלת UNIQUE — הקשר הוא 1:1 (לכל בדיקת מעבדה יכולה להיות לכל היותר תוצאת בדיקה אחת).
+אם על עמודת המפתח הזר אין UNIQUE — הקשר הוא 1:N (הורה אחד יכול להופיע ברשומות רבות בצד השני, למשל מטופל אחד יכול להזמין בדיקות רבות).
+שלב 5 — קביעת השתתפות (חובה מול אופציונלי):
+אם עמודת המפתח הזר מוגדרת NOT NULL — ההשתתפות של הצד התלוי היא חובה.
+אם עמודת המפתח הזר מאפשרת NULL (ללא NOT NULL) — ההשתתפות היא אופציונלית (למשל TechnicianID ב-LABTEST שמאפשר לבדיקה להתקיים עוד לפני ששובץ לה טכנאי).
+
+
+<img width="1376" height="768" alt="WhatsApp Image 2026-12-06 at 12 05 40" src="https://github.com/user-attachments/assets/c8d1c09a-7034-42aa-a0ea-c50e1b1baa86" />
+
+
+<img width="7584" height="3021" alt="erdplus (11)" src="https://github.com/user-attachments/assets/53a83b75-683c-4062-b28b-279c8a55f06e" />
 
 ---
+## 3. עיצוב ERD משולב והחלטות אינטגרציה
+לאחר בניית ה-ERD של מערכת המעבדה והשוואתו ל-ERD המקורי של בית החולים ובית המרקחת, ביצענו אינטגרציה ברמת העיצוב (ב-ERDPlus) ליצירת בסיס נתונים אחיד וקוהרנטי, תוך מניעת כפילויות ויצירת קשרים קליניים ותפעוליים בין שני העולמות.
+
+### החלטות מרכזיות שהתקבלו בתהליך האינטגרציה:
+
+1. **איחוד ישויות משותפות (`Patient` ו-`Doctor`):**
+   * **איחוד ישות המטופל (`Patient`):** מיזוג טבלאות המטופלים משתי המערכות לטבלה מרכזית אחת (`public.patient`) המכילה את כלל השדות (זיהוי, פרטים דמוגרפיים, טלפון וכתובת), תוך שמירה על מפתח ראשי אחיד וחיבור ישיר הן למרשמים (`Prescription`) והן להזמנות מעבדה (`TestOrder`).
+   * **איחוד ישות הרופא (`Doctor`):** מיזוג טבלאות הרופאים משתי המערכות לטבלה מרכזית אחת (`public.doctor`) הכוללת מספר רישיון (`LicenseNum`), התמחות (`Specialty`), פרטי התקשרות ומייל (`Email`), כך שרופא אחד משויך הן להנפקת מרשמים והן ליצירת הזמנות בדיקה.
+   * **הרציונל:** מניעת כפילות נתונים (Data Redundancy), שמירה על מקור אמת יחיד (Single Source of Truth) ושלמות המידע, ויכולת לבצע שאילתות חוצות-מערכות על היסטוריית המטופל ופעילות הרופא (מומש באמצעות `ON CONFLICT DO NOTHING`).
+
+2. **יצירת קשר קליני בין מרשמים להזמנות מעבדה (`Triggers_Test`):**
+   * **המבנה והקרדינליות:** קשר `1:N` אופציונלי (`0..1` בצד של `Prescription` מול `0..N` בצד של `TestOrder`), הכולל תכונת קשר `MonitoringReason` (סיבת המעקב).
+   * **הרציונל:** טיפולים תרופתיים מסוימים דורשים בדיקות מעבדה לניטור (כגון בדיקת תפקודי כבד/כליה, רמת תרופה בדם או בדיקת רגישות לפני/אחרי מתן תרופה).
+     * *למה אופציונלי (`0..1`)?* לא כל הזמנת מעבדה נובעת ממרשם תרופתי (רוב הבדיקות מוזמנות בשגרה או במיון), ולא כל מרשם דורש בדיקת מעבדה.
+     * *למה `1:N`?* מרשם בודד יכול להוביל למספר הזמנות בדיקה לאורך תקופת הטיפול (בדיקה מקדימה ובדיקות ביקורת).
+   * **יישום ב-DSD ובסכמה:** המפתח הזר `PrescriptionCode` והעמודה `MonitoringReason` נוספו כעמודות אופציונליות (`NULL`) לטבלת `TestOrder`.
+
+3. **שיוך הזמנות מעבדה למחלקות האשפוז (`Orders_For_Ward`):**
+   * **המבנה והקרדינליות:** קשר `1:N` אופציונלי (`0..1` בצד של `Ward` מול `0..N` בצד של `TestOrder`).
+   * **הרציונל:** לאפשר מעקב תפעולי וניהולי אחר עומסי בדיקות המעבדה לפי מחלקות בית החולים, תוך השארת הקשר כאופציונלי כדי לתמוך גם בהזמנות שמגיעות ממרפאות חוץ או מחוץ למחלקות האשפוז.
+   * **יישום ב-DSD ובסכמה:** המפתח הזר `WardID` נוסף כעמודה אופציונלית (`NULL`) לטבלת `TestOrder`.
+
+4. **פתרון התנגשויות מפתחות וטיפוסי נתונים (Schema & Type Alignment):**
+   * **מפתח ראשי של מטופלים (`Patient`):** במערכת המעבדה המפתח הראשי היה מספר רץ (`patientid`), בעוד שתעודת הזהות (`idnumber`) נשמרה כעמודה נפרדת. במערכת בית החולים המפתח הראשי הוא תעודת הזהות (`id` מטיפוס `character(9)`). החלטנו למפות את כל הקשרים (`TestOrder.patientid`) לפי תעודת הזהות בת 9 הספרות (`idnumber::character(9)`).
+   * **מזהה רופאים (`Doctor`):** במעבדה `doctorid` נשמר כ-`integer`, ואילו בבית החולים `doctorid` הוא `character(9)`. כדי למנוע שגיאות מפתח זר ולשמור על תאימות מלאה לשאילתות קיימות, המרנו את מזהי הרופאים מהמעבדה לפורמט 9 ספרות מרופד באפסים באמצעות `LPAD(doctorid::text, 9, '0')::character(9)`.
+
+5. **התאמת אילוצי תקינות וערכי ברירת מחדל (`Constraints & Defaults`):**
+   * **אילוץ מין המטופל (`patient_gender_check`):** טבלת `public.patient` מאפשרת רק את הערכים `'Male'` ו-`'Female'`, בעוד שבמעבדה הופיעו קיצורים (`'M'`, `'F'`) או ערכים חסרים. ביצענו נורמליזציה מלאה באמצעות `CASE` למיפוי ערכים חוקיים.
+   * **שיוך מחלקתי למטופלי מעבדה (`wardid`):** בטבלת `public.patient` קיים אילוץ `NOT NULL` על המחלקה (`wardid`). מאחר שמטופלי מעבדה חיצוניים אינם מאושפזים במחלקות קיימות, הוספנו רשומה ייעודית בטבלת `ward` (`wardid = 11`, `'Outpatient & Lab'`) ושייכנו אליה את מטופלי המעבדה החדשים.
+   * **שדות חובה חסרים (`email`, `phone`, `address`):** השלמנו ערכי ברירת מחדל תקינים לרופאים ולמטופלים מהמעבדה עבור שדות המוגדרים `NOT NULL` במערכת בית החולים.
+
+6. **שילוב הטבלאות הייחודיות של אגף המעבדה:**
+   * שש הטבלאות הייחודיות לפעילות המעבדה (`testtype`, `labtechnician`, `testorder`, `labtest`, `testresult`, `labalert`) נוספו לסכמה `public` וקושרו באמצעות מפתחות זרים (`FOREIGN KEY`) לטבלאות `public.patient`, `public.doctor`, `public.prescription` ו-`public.ward`.
+   * בסיום התהליך התקבלה סכמה מאוחדת הכוללת **17 טבלאות** בסכמה `public`.
+
+<img width="1600" height="637" alt="WhatsApp Image 2026-12-09 at 22 13 59" src="https://github.com/user-attachments/assets/ae6ddbe5-0c01-46a6-823a-cb0df293a6cd" />
+
+
+<img width="1600" height="637" alt="WhatsApp Image 2026-12-09 at 22 26 12 (1)" src="https://github.com/user-attachments/assets/7d894c6b-3334-4a2d-9282-26501e5969ba" />
+
+
+
+---
+
+## 4. מימוש האינטגרציה ומיגרציית הנתונים (`Integrate.sql`)
+האינטגרציה בוצעה בתוך טרנזקציה אטומית (`BEGIN ... COMMIT`) בקובץ `Integrate.sql` מבלי למחוק או לייצר מחדש את הטבלאות הקיימות של בית החולים:
+1. טעינת נתוני מערכת המעבדה (lab_dump.sql) לסכמת עזר זמנית lab_temp.
+2. הוספת מחלקת `Outpatient & Lab` לטבלת `ward`.
+3. מיזוג 500 רופאים ו-3,000 מטופלים מ-`lab_temp` לתוך `public.doctor` ו-`public.patient` תוך התאמת טיפוסים ואילוצים.
+4. יצירת 6 טבלאות המעבדה הייחודיות ב-`public` עם קשרי `FOREIGN KEY` לטבלאות הממוזגות, ואכלוסן בכל הנתונים (500 סוגי בדיקות, 500 טכנאים, 5,000 הזמנות, 30,000 בדיקות, 24,000 תוצאות ו-3,157 התראות).
+5. מחיקת סכמת העזר הזמנית (`DROP SCHEMA lab_temp CASCADE`) ואישור השינויים (`COMMIT`).
+
+
+<img width="610" height="639" alt="WhatsApp Image 2026-12-12 at 22 34 47" src="https://github.com/user-attachments/assets/7747b3e3-b70c-4af1-8c05-f3450b91d94f" />
+
+
+---
+
+
+<div dir="rtl">
+
+## מבטים (Views)
+
+בשלב זה יצרנו שני מבטים, אחד לכל אגף מקורי: אגף בית המרקחת (האגף שלנו) ואגף המעבדה (האגף שקיבלנו). כל מבט משלב כמה טבלאות, ועליו כתבנו שתי שאילתות. כל הפקודות נמצאות בקובץ `Views.sql`.
+
+### מבט 1: `v_pharmacy_prescriptions` (אגף בית המרקחת)
+
+**תיאור:** המבט מציג כל מרשם יחד עם פרטי המטופל, התרופה ומצב המלאי שלה במחסן. הוא משלב את הטבלאות `prescription`, `patient`, `medication` ו־`medwarehouse`.
+
+**הצורך העסקי:** בית המרקחת צריך לעקוב אחרי מרשמים מול המלאי, בלי לכתוב בכל פעם חיבור של ארבע טבלאות.
+
+<div dir="ltr">
+
+```sql
+CREATE OR REPLACE VIEW v_pharmacy_prescriptions AS
+SELECT pr.PrescriptionCode, pr.DateIssued, pr.UrgencyStatus, pr.Status,
+       pr.QuantityRequested,
+       p.ID AS PatientID, p.FirstName || ' ' || p.LastName AS PatientName, p.WardID,
+       m.MedicationCode, m.MedName,
+       mw.QuantityInStock, mw.MinimumThreshold, mw.ExpirationDate
+FROM prescription pr
+JOIN patient p       ON p.ID = pr.PatientID
+JOIN medication m    ON m.MedicationCode = pr.MedicationCode
+JOIN medwarehouse mw ON mw.InventoryID = m.InventoryID;
+```
+
+</div>
+
+**שליפה מהמבט:**
+
+<div dir="ltr">
+
+```sql
+SELECT * FROM v_pharmacy_prescriptions LIMIT 10;
+```
+
+</div>
+
+📷 **10 רשומות ממבט בית המרקחת**
+
+<img width="1345" height="876" alt="view1_pharmacy_select" src="https://github.com/user-attachments/assets/7e2977fb-bab4-4eb3-9df3-2c630e84b173" />
+
+
+#### שאילתה 1.1: תרופות בחוסר שיש להן מרשמים פתוחים
+
+**תיאור:** תרופות שהמלאי שלהן נמוך מהמינימום ועדיין יש להן מרשמים במצב `Active` או `Pending`, כדי לדעת מה להזמין בדחיפות. התוצאות ממוינות לפי הכמות המבוקשת.
+
+<div dir="ltr">
+
+```sql
+SELECT MedicationCode, MedName, QuantityInStock, MinimumThreshold,
+       COUNT(*) AS open_prescriptions,
+       SUM(QuantityRequested) AS total_requested
+FROM v_pharmacy_prescriptions
+WHERE Status IN ('Active', 'Pending')
+  AND QuantityInStock < MinimumThreshold
+GROUP BY MedicationCode, MedName, QuantityInStock, MinimumThreshold
+ORDER BY total_requested DESC;
+```
+
+</div>
+
+**פלט:** 7 תרופות. בראש הרשימה Ketamine 139 עם 475 יחידות מבוקשות.
+
+📷 **פלט שאילתה 1.1** 
+
+<img width="1637" height="951" alt="view1_query1_low_stock" src="https://github.com/user-attachments/assets/8bf82a98-9a26-4ed0-bfc1-9fd42d00e70e" />
+
+#### שאילתה 1.2: מרשמי חירום ממתינים לפי מחלקה
+
+**תיאור:** לכל מחלקה, מספר מרשמי החירום שעדיין ממתינים ומספר המטופלים שהם שייכים להם, כדי לקבוע סדר עדיפויות בטיפול.
+
+<div dir="ltr">
+
+```sql
+SELECT WardID, COUNT(*) AS emergency_pending,
+       COUNT(DISTINCT PatientID) AS patients
+FROM v_pharmacy_prescriptions
+WHERE UrgencyStatus = 'Emergency' AND Status = 'Pending'
+GROUP BY WardID
+ORDER BY emergency_pending DESC;
+```
+
+</div>
+
+**פלט:** 20 מחלקות. מחלקה 15 בראש עם 114 מרשמים של 33 מטופלים.
+
+📷 **פלט שאילתה 1.2** 
+
+<img width="1642" height="917" alt="view1_query2_emergency_by_ward" src="https://github.com/user-attachments/assets/fede1353-d9b1-489c-b008-2c50e3baf87e" />
+
+
+### מבט 2: `v_lab_results` (אגף המעבדה)
+
+**תיאור:** המבט מציג כל תוצאת בדיקה יחד עם סוג הבדיקה, ההזמנה והמטופל. הוא משלב את הטבלאות `testresult`, `labtest`, `testtype`, `testorder` ו־`patient`.
+
+**הצורך העסקי:** צוות המעבדה מקבל תמונה מלאה של כל תוצאה ויכול לעקוב אחרי תוצאות חריגות.
+
+<div dir="ltr">
+
+```sql
+CREATE OR REPLACE VIEW v_lab_results AS
+SELECT r.ResultID, r.ResultedAt, r.NumericValue, r.TextValue, r.Unit, r.IsAbnormal,
+       t.LabTestID, tt.TestName, tt.Category,
+       o.OrderID, o.Priority, o.DoctorID,
+       p.ID AS PatientID, p.FirstName || ' ' || p.LastName AS PatientName
+FROM testresult r
+JOIN labtest t    ON t.LabTestID = r.LabTestID
+JOIN testtype tt  ON tt.TestTypeID = t.TestTypeID
+JOIN testorder o  ON o.OrderID = t.OrderID
+JOIN patient p    ON p.ID = o.PatientID;
+```
+
+</div>
+
+**שליפה מהמבט:**
+
+<div dir="ltr">
+
+```sql
+SELECT * FROM v_lab_results LIMIT 10;
+```
+
+</div>
+
+📷 **10 רשומות ממבט המעבדה** 
+<img width="1827" height="842" alt="view2_lab_select" src="https://github.com/user-attachments/assets/982648b8-f8ba-444b-8f86-9901026bbb8a" />
+
+
+#### שאילתה 2.1: אחוז התוצאות החריגות לכל בדיקה
+
+**תיאור:** לכל בדיקה, מספר התוצאות, מספר החריגות ואחוז החריגות, כדי לזהות בדיקות עם שיעור חריגות גבוה.
+
+<div dir="ltr">
+
+```sql
+SELECT TestName, Category,
+       COUNT(*) AS total_results,
+       COUNT(*) FILTER (WHERE IsAbnormal) AS abnormal_results,
+       ROUND(100.0 * COUNT(*) FILTER (WHERE IsAbnormal) / COUNT(*), 1) AS abnormal_percent
+FROM v_lab_results
+GROUP BY TestName, Category
+ORDER BY abnormal_percent DESC;
+```
+
+</div>
+
+**פלט:** 404 שורות. בראש הרשימה HDL Cholesterol עם 22.3% חריגות.
+
+📷 **פלט שאילתה 2.1**
+
+<img width="1915" height="900" alt="view2_query1_abnormal_percent" src="https://github.com/user-attachments/assets/740ed28a-c123-423c-982d-c8f30d6649f5" />
+
+#### שאילתה 2.2: עשרת המטופלים עם הכי הרבה תוצאות חריגות
+
+**תיאור:** המטופלים שיש להם הכי הרבה תוצאות חריגות ומועד התוצאה החריגה האחרונה שלהם, לצורך מעקב רפואי.
+
+<div dir="ltr">
+
+```sql
+SELECT PatientID, PatientName,
+       COUNT(*) AS abnormal_results,
+       MAX(ResultedAt) AS last_abnormal
+FROM v_lab_results
+WHERE IsAbnormal
+GROUP BY PatientID, PatientName
+ORDER BY abnormal_results DESC, last_abnormal DESC
+LIMIT 10;
+```
+
+</div>
+
+**פלט:** 10 מטופלים, עם עד 11 תוצאות חריגות לכל אחד.
+
+📷 **פלט שאילתה 2.2** 
+<img width="1911" height="927" alt="view2_query2_top_patients" src="https://github.com/user-attachments/assets/4444ea78-cf59-435e-bc0a-f1e828c94888" />
+
+</div>
+
+## 5. אימות השאילתות משלב ב' על בסיס הנתונים המשולב
+לאחר השלמת האינטגרציה, הרצנו את קובץ השאילתות משלב ב' (`Stage2/Queries.sql`) על בסיס הנתונים המשולב `hospitalDB`. כל שאילתות השליפה (`SELECT`), העדכון (`UPDATE`) והמחיקה (`DELETE`) רצו בהצלחה מלאה וללא שגיאות, מה שמוכיח כי איחוד הטבלאות והתאמת האילוצים שמרו על תאימות מלאה לאחור.
+
+
+
 
