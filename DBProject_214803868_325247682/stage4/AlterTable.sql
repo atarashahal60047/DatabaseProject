@@ -30,3 +30,33 @@ CREATE TABLE IF NOT EXISTS dispense_log (
 -- Automatic IDs for new dispensing rows, continuing after the current maximum.
 CREATE SEQUENCE IF NOT EXISTS dispensing_id_seq;
 SELECT setval('dispensing_id_seq', (SELECT COALESCE(MAX(dispenseid),0) + 1 FROM dispensing), false);
+
+-- ------------------------------------------------------------------
+-- Part 2: batch recall and audit trail
+-- ------------------------------------------------------------------
+ALTER TABLE medwarehouse ADD COLUMN IF NOT EXISTS is_recalled   BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE medwarehouse ADD COLUMN IF NOT EXISTS recall_reason TEXT;
+ALTER TABLE medwarehouse ADD COLUMN IF NOT EXISTS recalled_at   TIMESTAMP;
+
+-- One alert per recalled batch and prescription, addressed to the doctor.
+CREATE TABLE IF NOT EXISTS recall_alert (
+    alertid          SERIAL PRIMARY KEY,
+    inventoryid      INT NOT NULL REFERENCES medwarehouse(inventoryid),
+    prescriptioncode INT NOT NULL REFERENCES prescription(prescriptioncode),
+    patientid        CHAR(9) NOT NULL REFERENCES patient(id),
+    doctorid         CHAR(9) NOT NULL REFERENCES doctor(doctorid),
+    risk_level       VARCHAR(10) NOT NULL,
+    message          TEXT NOT NULL,
+    createdat        TIMESTAMP NOT NULL DEFAULT now(),
+    UNIQUE (inventoryid, prescriptioncode)
+);
+
+-- Audit trail: the full row before and after every change, as JSONB.
+CREATE TABLE IF NOT EXISTS audit_log (
+    auditid   SERIAL PRIMARY KEY,
+    tablename TEXT NOT NULL,
+    changedby TEXT NOT NULL,
+    changedat TIMESTAMP NOT NULL DEFAULT now(),
+    oldrow    JSONB NOT NULL,
+    newrow    JSONB NOT NULL
+);
