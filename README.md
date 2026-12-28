@@ -1282,3 +1282,758 @@ LIMIT 10;
 
 
 
+# שלב 4 - תוכניות PL/pgSQL
+
+פרויקט בסיסי נתונים של בית מרקחת ובית חולים. שלב D מוסיף שני סטים של תוכניות על גבי בסיס הנתונים המשולב משלב C.
+כל תוכנית נמצאת בקובץ משלה. כל שינויי הסכימה נמצאים בקובץ `AlterTable.sql`. הגיבוי לאחר כל השינויים הוא `backup4`.
+
+| סוג | סט 1 - ניפוק (Dispensing) | סט 2 - ריקול אצווה (Batch recall) |
+|---|---|---|
+| פונקציה (ref cursor) | `fn_dispensing_queue.sql` | `fn_trace_batch.sql` |
+| פרוצדורה | `pr_dispense_ward.sql` | `pr_recall_batch.sql` |
+| טריגר | `trg_reorder.sql` (AFTER UPDATE) | `trg_block_recalled.sql` (BEFORE UPDATE) |
+| תוכנית ראשית | `main1.sql` | `main2.sql` |
+| בונוס | | `trg_audit.sql`, `tests.sql` |
+
+**אלמנטים תכנותיים שנעשה בהם שימוש:** מצביע (cursor) מפורש, מצביע משתמע (implicit), ref cursor שמוחזר מפונקציה, פקודות DML (INSERT / UPDATE), הסתעפויות (IF / CASE), לולאות (FOR / LOOP), חריגות (RAISE, בלוקי EXCEPTION, שגיאות מותאמות אישית), רשומות (`RECORD`, `%ROWTYPE`), נעילת שורות (`FOR UPDATE SKIP LOCKED`), טריגרים על UPDATE.
+
+**סדר ההרצה:** `AlterTable.sql`, לאחר מכן סט 1 (פונקציה, פרוצדורה, טריגר, `main1.sql`), לאחר מכן סט 2 (פונקציה, פרוצדורה, שני טריגרים, `main2.sql`), ולבסוף `tests.sql`. הקובץ `main2.sql` משתמש בנתונים שנוצרו על ידי `main1.sql`.
+
+---
+
+## 0. שינויי סכימה - `AlterTable.sql`
+
+טבלאות שנוספו עבור התוכניות:
+
+- `reorder_request` - בקשות הזמנה מחדש שנפתחות על ידי טריגר. אינדקס ייחודי חלקי מאפשר בקשה פתוחה אחת בלבד לכל פריט מלאי.
+- `dispense_log` - כל מרשם שנופק או שדולג עליו, יחד עם הסיבה.
+- `dispensing_id_seq` - רצף (sequence) למזהי ניפוק חדשים, שממשיך מהמקסימום הנוכחי.
+- `medwarehouse` מקבלת את העמודות `is_recalled`, `recall_reason`, `recalled_at`.
+- `recall_alert` - התראה אחת לכל אצווה שעברה ריקול ומרשם, ממוענת לרופא.
+- `audit_log` - השורה הישנה והחדשה בפורמט JSONB.
+
+<details>
+<summary>קוד: <code>AlterTable.sql</code></summary>
+
+```sql
+-- ==================================================================
+-- AlterTable.sql - שינויי סכימה לשלב D
+-- יש להריץ קובץ זה ראשון. בטוח להרצה יותר מפעם אחת.
+-- מוסיף: reorder_request, dispense_log ואת הרצף dispensing_id_seq.
+-- ==================================================================
+
+-- בקשות הזמנה מחדש. שורות נוצרות ונסגרות על ידי הטריגר trg_reorder.
+CREATE TABLE IF NOT EXISTS reorder_request (
+    requestid    SERIAL PRIMARY KEY,
+    inventoryid  INT NOT NULL REFERENCES medwarehouse(inventoryid),
+    suggestedqty INT NOT NULL CHECK (suggestedqty > 0),
+    status       VARCHAR(10) NOT NULL DEFAULT 'Open' CHECK (status IN ('Open','Closed')),
+    createdat    TIMESTAMP NOT NULL DEFAULT now(),
+    closedat     TIMESTAMP
+);
+-- אינדקס ייחודי חלקי: לכל היותר בקשה פתוחה אחת (Open) לכל פריט מלאי.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_reorder_open
+    ON reorder_request (inventoryid) WHERE status = 'Open';
+
+-- יומן ניפוקים: כל מרשם שנופק או שדולג עליו, יחד עם הסיבה.
+CREATE TABLE IF NOT EXISTS dispense_log (
+    logid            SERIAL PRIMARY KEY,
+    prescriptioncode INT NOT NULL REFERENCES prescription(prescriptioncode),
+    pharmacist       VARCHAR(50) NOT NULL,
+    outcome          VARCHAR(10) NOT NULL CHECK (outcome IN ('Dispensed','Skipped')),
+    reason           TEXT,
+    loggedat         TIMESTAMP NOT NULL DEFAULT now()
+);
+
+-- מזהים אוטומטיים לשורות ניפוק חדשות, בהמשך למקסימום הנוכחי.
+CREATE SEQUENCE IF NOT EXISTS dispensing_id_seq;
+SELECT setval('dispensing_id_seq', (SELECT COALESCE(MAX(dispenseid),0) + 1 FROM dispensing), false);
+
+-- ------------------------------------------------------------------
+-- חלק 2: ריקול אצווה ומעקב ביקורת (audit trail)
+-- ------------------------------------------------------------------
+ALTER TABLE medwarehouse ADD COLUMN IF NOT EXISTS is_recalled   BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE medwarehouse ADD COLUMN IF NOT EXISTS recall_reason TEXT;
+ALTER TABLE medwarehouse ADD COLUMN IF NOT EXISTS recalled_at   TIMESTAMP;
+
+-- התראה אחת לכל אצווה שעברה ריקול ומרשם, ממוענת לרופא.
+CREATE TABLE IF NOT EXISTS recall_alert (
+    alertid          SERIAL PRIMARY KEY,
+    inventoryid      INT NOT NULL REFERENCES medwarehouse(inventoryid),
+    prescriptioncode INT NOT NULL REFERENCES prescription(prescriptioncode),
+    patientid        CHAR(9) NOT NULL REFERENCES patient(id),
+    doctorid         CHAR(9) NOT NULL REFERENCES doctor(doctorid),
+    risk_level       VARCHAR(10) NOT NULL,
+    message          TEXT NOT NULL,
+    createdat        TIMESTAMP NOT NULL DEFAULT now(),
+    UNIQUE (inventoryid, prescriptioncode)
+);
+
+-- מעקב ביקורת (Audit trail): השורה המלאה לפני ואחרי כל שינוי, כ-JSONB.
+CREATE TABLE IF NOT EXISTS audit_log (
+    auditid   SERIAL PRIMARY KEY,
+    tablename TEXT NOT NULL,
+    changedby TEXT NOT NULL,
+    changedat TIMESTAMP NOT NULL DEFAULT now(),
+    oldrow    JSONB NOT NULL,
+    newrow    JSONB NOT NULL
+);
+```
+
+</details>
+
+![הרצת AlterTable.sql (חלק 1: טבלאות חדשות והרצף)](screenshots/01-set1-alter.png)
+
+*הרצת AlterTable.sql (חלק 1: טבלאות חדשות והרצף)*
+
+חלק 2 של הקובץ (עמודות ריקול, `recall_alert`, `audit_log`) הורץ לאחר מכן. פלט:
+
+```
+NOTICE:  relation "reorder_request" already exists, skipping
+NOTICE:  relation "uq_reorder_open" already exists, skipping
+NOTICE:  relation "dispense_log" already exists, skipping
+NOTICE:  relation "dispensing_id_seq" already exists, skipping
+CREATE TABLE
+
+Query returned successfully in 211 msec.
+```
+
+(ההודעות מופיעות מכיוון שחלק 1 כבר נוצר קודם לכן. ניתן להריץ את הקובץ יותר מפעם אחת.)
+
+---
+
+# סט 1 - ניפוק (Dispensing)
+
+## 1. פונקציה `fn_dispensing_queue(p_ward)`
+
+**תיאור.** בונה את תור הניפוק של מחלקה: מרשמים ממתינים שטרם נופקו, ממוינים לפי עדיפות. הפונקציה מחזירה **ref cursor**.
+
+- **מצביע מפורש (explicit cursor)** עובר על המרשמים הממתינים של המחלקה.
+- עבור כל מרשם היא מחשבת ניקוד: דחיפות (Emergency 100, Urgent 50, אחר 10), בתוספת ימי המתנה (מקסימום 30), בתוספת התראות מעבדה פתוחות של המטופל (Critical 40, High 20, אחר 5 כל אחת). התראות המעבדה נקראות באמצעות **מצביע משתמע (implicit cursor)** (`FOR ... IN SELECT`).
+- היא מסמנת את מצב המלאי: `AVAILABLE`, `INSUFFICIENT` או `EXPIRED`.
+- מחלקה שלא קיימת מעלה חריגה (exception).
+
+
+<details>
+<summary>קוד: <code>fn_dispensing_queue.sql</code></summary>
+
+```sql
+-- ==================================================================
+-- fn_dispensing_queue(p_ward) - מחזירה ref cursor
+-- [סט 1 - ניפוק] פונקציה 1 מתוך 2
+-- בונה את תור הניפוק של מחלקה: מרשמים ממתינים שטרם נופקו,
+-- ממוינים לפי ציון עדיפות.
+--
+-- פרמטר: p_ward - מזהה מחלקה.
+-- מחזירה: refcursor עם העמודות prescriptioncode, medname, urgency, quantity,
+--         open_alerts, score, stock_state. יש לקרוא בתוך טרנזקציה.
+-- חריגות: no_data_found אם המחלקה אינה קיימת.
+--
+-- ציון = דחיפות (Emergency 100, Urgent 50, אחר 10)
+--      + ימי המתנה (מקסימום 30)
+--      + התראות מעבדה פתוחות (Critical 40, High 20, אחר 5 כל אחת)
+-- ==================================================================
+
+CREATE OR REPLACE FUNCTION fn_dispensing_queue(p_ward INT)
+RETURNS refcursor
+LANGUAGE plpgsql AS $$ DECLARE -- מצביע מפורש: מרשמים ממתינים של המחלקה שאין להם DispenseID. cur_pending CURSOR FOR SELECT pr.prescriptioncode, pr.dateissued, pr.urgencystatus, pr.quantityrequested, pr.patientid, m.medname, mw.quantityinstock, mw.expirationdate FROM prescription pr JOIN patient p       ON p.id = pr.patientid JOIN medication m    ON m.medicationcode = pr.medicationcode JOIN medwarehouse mw ON mw.inventoryid = m.inventoryid WHERE p.wardid = p_ward AND pr.status = 'Pending' AND pr.dispenseid IS NULL; r         RECORD; a         RECORD; v_score   INT; v_alerts  INT; v_stock   TEXT; v_result  refcursor := 'dispensing_queue'; BEGIN -- אימות הקלט. IF NOT EXISTS (SELECT 1 FROM ward WHERE wardid = p_ward) THEN RAISE EXCEPTION 'Ward \% does not exist', p_ward USING ERRCODE = 'no_data_found'; END IF;      -- טבלה זמנית המחזיקה את התור המחושב. DROP TABLE IF EXISTS tmp_queue; CREATE TEMP TABLE tmp_queue ( prescriptioncode INT, medname VARCHAR(50), urgency VARCHAR(20), quantity INT, open_alerts INT, score INT, stock_state TEXT );      -- חישוב הציון ומצב המלאי של כל מרשם. FOR r IN cur_pending LOOP -- ניקוד עבור דחיפות. v_score := CASE r.urgencystatus WHEN 'Emergency' THEN 100 WHEN 'Urgent' THEN 50 ELSE 10 END; -- ניקוד עבור ימי המתנה, חסום ב-30. v_score := v_score + LEAST(GREATEST(CURRENT_DATE - r.dateissued, 0), 30);          -- מצביע משתמע: התראות מעבדה פתוחות של מטופל זה. v_alerts := 0; FOR a IN SELECT la.severity FROM labalert la JOIN testresult tr ON tr.resultid  = la.resultid JOIN labtest lt    ON lt.labtestid = tr.labtestid JOIN testorder o   ON o.orderid    = lt.orderid WHERE o.patientid = r.patientid AND la.status = 'Open' LOOP v_alerts := v_alerts + 1; v_score  := v_score + CASE a.severity WHEN 'Critical' THEN 40 WHEN 'High' THEN 20 ELSE 5 END; END LOOP;          -- מצב מלאי: פג תוקף, לא מספיק, או זמין. IF r.expirationdate <= CURRENT_DATE THEN v_stock := 'EXPIRED'; ELSIF r.quantityinstock < r.quantityrequested THEN v_stock := 'INSUFFICIENT'; ELSE v_stock := 'AVAILABLE'; END IF;          INSERT INTO tmp_queue VALUES (r.prescriptioncode, r.medname, r.urgencystatus, r.quantityrequested, v_alerts, v_score, v_stock); END LOOP;      -- החזרת התור, מהעדיפות הגבוהה לנמוכה. OPEN v_result FOR SELECT * FROM tmp_queue ORDER BY score DESC, prescriptioncode; RETURN v_result; EXCEPTION -- דיווח על השגיאה והעברתה (re-raise) לקורא. WHEN no_data_found THEN RAISE NOTICE 'fn_dispensing_queue: \%', SQLERRM; RAISE; END; $$;
+```
+
+</details>
+
+![הפונקציה נוצרה](screenshots/02-set1-function.png)
+
+*הפונקציה נוצרה*
+
+## 2. פרוצדורה `pr_dispense_ward(p_ward, p_pharmacist, p_max, p_done, p_skipped)`
+
+**תיאור.** מנפקת עד `p_max` מרשמים של מחלקה, לפי הסדר שמוחזר מהפונקציה.
+
+- עבור כל מרשם היא נועלת את השורה (`FOR UPDATE SKIP LOCKED`) ואת שורת המחסן, ובודקת תאריך תפוגה וכמות.
+- בהצלחה היא מכניסה רשומות ל-`dispensing` ו-`drawn_from`, מפחיתה מהמלאי, מסמנת את המרשם כ-`Completed` וכותבת ל-`dispense_log`.
+- לכל מרשם יש בלוק `EXCEPTION` משלו: אם אחד נכשל, רק השינויים שלו מבוטלים (rolled back), הוא נרשם כ-`Skipped` עם הסיבה, והלולאה ממשיכה.
+- מחזירה את מספר המרשמים שנופקו ואת מספר המרשמים שדולגו.
+
+
+<details>
+<summary>קוד: <code>pr_dispense_ward.sql</code></summary>
+
+```sql
+-- ==================================================================
+-- pr_dispense_ward - מנפקת את המרשמים של מחלקה לפי עדיפות
+-- [סט 1 - ניפוק] פרוצדורה 1 מתוך 2
+-- פרמטרים: p_ward       - מזהה מחלקה
+--          p_pharmacist - שם הרוקח (חובה)
+--          p_max        - מספר מרשמים מקסימלי לניפוק
+--          p_done       - (פלט) כמות שנופקה
+--          p_skipped    - (פלט) כמות שדולגה
+--
+-- כל מרשם מטופל בבלוק משלו, כך שכישלון מבטל (rollback) רק את
+-- אותו מרשם, רושם אותו כ-Skipped וממשיך לבא.
+-- הפרוצדורה אינה מבצעת commit; הקורא שולט בטרנזקציה.
+-- ==================================================================
+
+CREATE OR REPLACE PROCEDURE pr_dispense_ward(
+    p_ward INT, p_pharmacist VARCHAR, p_max INT,
+    INOUT p_done INT DEFAULT 0, INOUT p_skipped INT DEFAULT 0)
+LANGUAGE plpgsql AS $$ DECLARE v_queue  refcursor; q        RECORD; v_presc  prescription\%ROWTYPE; v_item   medwarehouse\%ROWTYPE; v_id     INT; BEGIN -- אימות הקלט. IF COALESCE(TRIM(p_pharmacist), '') = '' OR COALESCE(p_max, 0) <= 0 THEN RAISE EXCEPTION 'Pharmacist name and a positive limit are required'; END IF;      p_done := 0; p_skipped := 0; -- קבלת התור המתועדף מהפונקציה. v_queue := fn_dispensing_queue(p_ward);      LOOP FETCH v_queue INTO q; EXIT WHEN NOT FOUND OR p_done >= p_max;          BEGIN -- נעילת המרשם. SKIP LOCKED אומר שאם רוקח אחר מטפל באותה שורה, -- לא נמתין לו ולא ננפק אותה פעמיים. SELECT * INTO v_presc FROM prescription WHERE prescriptioncode = q.prescriptioncode AND status = 'Pending' AND dispenseid IS NULL FOR UPDATE SKIP LOCKED; IF NOT FOUND THEN RAISE EXCEPTION 'Prescription is locked or already handled'; END IF;              -- נעילת שורת המחסן של התרופה. SELECT mw.* INTO STRICT v_item FROM medwarehouse mw JOIN medication m ON m.inventoryid = mw.inventoryid WHERE m.medicationcode = v_presc.medicationcode FOR UPDATE OF mw;              -- כללים עסקיים: האצווה בתוקף ויש מספיק מלאי. IF v_item.expirationdate <= CURRENT_DATE THEN RAISE EXCEPTION 'Batch \% is expired', v_item.batchnumber; ELSIF v_item.quantityinstock < v_presc.quantityrequested THEN RAISE EXCEPTION 'Not enough stock: requested \%, available \%', v_presc.quantityrequested, v_item.quantityinstock; END IF;              -- ביצוע הניפוק (עדכון המלאי מפעיל את הטריגר trg_reorder). v_id := nextval('dispensing_id_seq'); INSERT INTO dispensing VALUES (v_id, p_pharmacist, CURRENT_DATE, v_presc.quantityrequested, 'Completed'); INSERT INTO drawn_from VALUES (v_id, v_item.inventoryid); UPDATE medwarehouse SET quantityinstock = quantityinstock - v_presc.quantityrequested WHERE inventoryid = v_item.inventoryid; UPDATE prescription SET status = 'Completed', dispenseid = v_id WHERE prescriptioncode = v_presc.prescriptioncode;              -- תיעוד ההצלחה. INSERT INTO dispense_log (prescriptioncode, pharmacist, outcome) VALUES (v_presc.prescriptioncode, p_pharmacist, 'Dispensed'); p_done := p_done + 1; EXCEPTION -- תיעוד הכישלון עם הסיבה והמשך ללולאה הבאה. WHEN OTHERS THEN INSERT INTO dispense_log (prescriptioncode, pharmacist, outcome, reason) VALUES (q.prescriptioncode, p_pharmacist, 'Skipped', SQLERRM); p_skipped := p_skipped + 1; END; END LOOP; CLOSE v_queue; END; $$;
+```
+
+</details>
+
+![הפרוצדורה נוצרה](screenshots/03-set1-procedure.png)
+
+*הפרוצדורה נוצרה*
+
+## 3. טריגר `trg_reorder` (AFTER UPDATE)
+
+**תיאור.** מופעל לאחר עדכון של `quantityinstock` או `minimumthreshold` בטבלה `medwarehouse`.
+
+- אם המלאי ירד מתחת למינימום, הוא פותח בקשת הזמנה מחדש, או מעדכן את הבקשה הפתוחה הקיימת. הכמות המוצעת היא הגבוהה מבין הממוצע החודשי של 3 החודשים האחרונים לבין החוסר עד לסף המינימום.
+- אחרת, הוא סוגר את הבקשה הפתוחה.
+
+
+<details>
+<summary>קוד: <code>trg_reorder.sql</code></summary>
+
+```sql
+-- ==================================================================
+-- trg_reorder - בקשות הזמנה מחדש אוטומטיות
+-- [סט 1 - ניפוק] טריגר 1 מתוך 2 (AFTER UPDATE)
+-- מופעל AFTER UPDATE של quantityinstock או minimumthreshold ב-medwarehouse.
+-- מתחת לסף: פותח בקשה, או מעדכן את הפתוחה.
+-- אחרת: סוגר את הבקשה הפתוחה.
+--
+-- כמות מוצעת = הגבוה מבין:
+--   (כמות מבוקשת ב-3 החודשים האחרונים / 3, מעוגל כלפי מעלה) ו-
+--   (סף מינימום - כמות במלאי).
+-- ==================================================================
+
+CREATE OR REPLACE FUNCTION trg_fn_reorder()
+RETURNS trigger
+LANGUAGE plpgsql AS $$ DECLARE v_qty INT; BEGIN -- NEW מחזיק את השורה שלאחר העדכון. IF NEW.quantityinstock < NEW.minimumthreshold THEN -- ממוצע חודשי של 3 החודשים האחרונים. SELECT CEIL(COALESCE(SUM(pr.quantityrequested), 0) / 3.0) INTO v_qty FROM medication m JOIN prescription pr ON pr.medicationcode = m.medicationcode WHERE m.inventoryid = NEW.inventoryid AND pr.dateissued BETWEEN (CURRENT_DATE - INTERVAL '3 months') AND CURRENT_DATE;          -- הזמן לפחות מספיק כדי לחזור לסף המינימום. v_qty := GREATEST(v_qty, NEW.minimumthreshold - NEW.quantityinstock);          -- עדכון הבקשה הפתוחה; אם אין כזו, יצירת חדשה. UPDATE reorder_request SET suggestedqty = v_qty WHERE inventoryid = NEW.inventoryid AND status = 'Open'; IF NOT FOUND THEN INSERT INTO reorder_request (inventoryid, suggestedqty) VALUES (NEW.inventoryid, v_qty); RAISE NOTICE 'Reorder opened: inventory \%, quantity \%', NEW.inventoryid, v_qty; END IF; ELSE -- המלאי מספיק שוב: סגירת הבקשה הפתוחה. UPDATE reorder_request SET status = 'Closed', closedat = now() WHERE inventoryid = NEW.inventoryid AND status = 'Open'; END IF; RETURN NULL; END; $$;
+
+DROP TRIGGER IF EXISTS trg_reorder ON medwarehouse;
+-- הצמדת פונקציית הטריגר לטבלה.
+CREATE TRIGGER trg_reorder
+AFTER UPDATE OF quantityinstock, minimumthreshold ON medwarehouse
+FOR EACH ROW EXECUTE FUNCTION trg_fn_reorder();
+```
+
+</details>
+
+![הטריגר נוצר (ההודעה רק אומרת שלא היה טריגר ישן למחוק)](screenshots/04-set1-trigger.png)
+
+*הטריגר נוצר (ההודעה רק אומרת שלא היה טריגר ישן למחוק)*
+
+## 4. תוכנית ראשית 1 - `main1.sql`
+
+**תיאור.** מדגימה את הפונקציה, הפרוצדורה והטריגר על מחלקה 3.
+
+1. **הכנה (נתוני בדיקה שנוספו בכוונה).** התראת מעבדה קריטית למטופל עם מרשם חירום (בנתונים הקיימים אין מטופל כזה), ואיפוס מלאי לתרופה של המרשם השני בתור, כדי להדגים דילוג (skip) ואת הטריגר.
+2. **תוכנית ראשית.** קוראת לפונקציה, מדפיסה את 5 הראשונים בתור, קוראת לפרוצדורה עבור עד 5 מרשמים.
+3. **הוכחה** שבסיס הנתונים עודכן.
+4. **טריגר בכיוון ההפוך:** מגיע משלוח ובקשת ההזמנה מחדש נסגרת.
+5. **חריגה:** מחלקה שאינה קיימת.
+
+
+<details>
+<summary>קוד: <code>main1.sql</code></summary>
+
+```sql
+-- ==================================================================
+-- main1.sql - תוכנית ראשית 1
+-- [סט 1 - ניפוק] תוכנית ראשית 1 מתוך 2
+-- מדגימה את fn_dispensing_queue, pr_dispense_ward ו-trg_reorder על מחלקה 3.
+-- יש להריץ חלק אחר חלק (בחירת חלק ולחיצה על F5).
+-- הרצה חוזרת משנה את הנתונים שוב.
+-- ==================================================================
+
+-- חלק 1 - הכנה להדגמה. אלו נתוני בדיקה שנוסיף בכוונה:
+--   1. התראת מעבדה קריטית למטופל עם מרשם חירום
+--      (בנתונים הקיימים אין מטופל כזה)
+--   2. אפס מלאי לתרופה של המרשם השני בתור,
+--      כדי להראות דילוג ואת פעולת הטריגר
+BEGIN;
+DO $$ DECLARE c         refcursor; q         RECORD; v_patient patient.id\%TYPE; v_order   INT; v_test    INT; v_result  INT; BEGIN SELECT pr.patientid INTO STRICT v_patient FROM prescription pr JOIN patient p ON p.id = pr.patientid WHERE p.wardid = 3 AND pr.status = 'Pending' AND pr.dispenseid IS NULL AND pr.urgencystatus = 'Emergency' ORDER BY pr.prescriptioncode DESC LIMIT 1;      SELECT MAX(orderid) + 1 INTO v_order FROM testorder; SELECT MAX(labtestid) + 1 INTO v_test FROM labtest; SELECT MAX(resultid) + 1 INTO v_result FROM testresult;      INSERT INTO testorder (orderid, orderedat, priority, notes, patientid, doctorid) VALUES (v_order, now(), (SELECT priority FROM testorder LIMIT 1), 'Stage D demo', v_patient, (SELECT doctorid FROM doctor LIMIT 1)); INSERT INTO labtest (labtestid, status, orderid, testtypeid) VALUES (v_test, 'Completed', v_order, (SELECT MIN(testtypeid) FROM testtype)); INSERT INTO testresult (resultid, resultedat, isabnormal, labtestid) VALUES (v_result, now(), TRUE, v_test); INSERT INTO labalert (alertid, severity, message, createdat, status, resultid) VALUES ((SELECT MAX(alertid) + 1 FROM labalert), 'Critical', 'Stage D demo alert', now(), 'Open', v_result);      c := fn_dispensing_queue(3); FETCH c INTO q; FETCH c INTO q; CLOSE c; UPDATE medwarehouse SET quantityinstock = 0 WHERE inventoryid = (SELECT m.inventoryid FROM medication m JOIN prescription pr ON pr.medicationcode = m.medicationcode WHERE pr.prescriptioncode = q.prescriptioncode); END $$;
+COMMIT;
+
+-- חלק 2 - התוכנית הראשית עצמה.
+DO $$ DECLARE v_queue   refcursor; q         RECORD; i         INT := 0; v_done    INT; v_skipped INT; BEGIN -- קריאה לפונקציה והדפסת 5 הראשונים בתור. v_queue := fn_dispensing_queue(3); RAISE NOTICE '--- Top 5 in the queue of ward 3 ---'; LOOP FETCH v_queue INTO q; EXIT WHEN NOT FOUND OR i = 5; i := i + 1; RAISE NOTICE '\%. prescription \% \vert{} \% \vert{} \% \vert{} alerts \% \vert{} score \% \vert{} \%', i, q.prescriptioncode, q.medname, q.urgency, q.open_alerts, q.score, q.stock_state; END LOOP; CLOSE v_queue;      -- קריאה לפרוצדורה: ניפוק עד 5 מרשמים. CALL pr_dispense_ward(3, 'Noa Friedman', 5, v_done, v_skipped); RAISE NOTICE 'Dispensed: \%, skipped: \%', v_done, v_skipped; END $$;
+
+-- חלק 3 - הוכחה שבסיס הנתונים עודכן.
+SELECT * FROM dispense_log ORDER BY logid DESC LIMIT 10;
+SELECT * FROM dispensing ORDER BY dispenseid DESC LIMIT 5;
+SELECT r.*, mw.quantityinstock, mw.minimumthreshold
+FROM reorder_request r JOIN medwarehouse mw USING (inventoryid)
+ORDER BY requestid DESC;
+
+-- חלק 4 - הטריגר בכיוון ההפוך:
+-- מגיע משלוח ובקשות ההזמנה מחדש נסגרות.
+UPDATE medwarehouse mw SET quantityinstock = mw.quantityinstock + r.suggestedqty + mw.minimumthreshold
+FROM reorder_request r
+WHERE r.inventoryid = mw.inventoryid AND r.status = 'Open';
+SELECT * FROM reorder_request ORDER BY requestid;
+
+-- חלק 5 - חריגה: המחלקה אינה קיימת (השגיאה צפויה).
+SELECT fn_dispensing_queue(999);
+```
+
+</details>
+
+**לפני:** היומן ריק.
+
+![dispense_log לפני ההרצה](screenshots/05-set1-log-before.png)
+
+*dispense_log לפני ההרצה*
+
+**חלק ההכנה.** הטריגר פתח בקשת הזמנה מחדש:
+
+```
+NOTICE:  table "tmp_queue" does not exist, skipping
+NOTICE:  Reorder opened: inventory 417, quantity 108
+COMMIT
+```
+
+**פלט התוכנית הראשית.** התור (התראת המעבדה מעלה את הציון ל-170) ותוצאת הפרוצדורה. למרשם 2 אין מלאי, ולכן מדלגים עליו:
+
+```
+NOTICE:  --- Top 5 in the queue of ward 3 ---
+NOTICE:  1. prescription 66031 | Trastuzumab 110 | Emergency | alerts 1 | score 170 | AVAILABLE
+NOTICE:  2. prescription 67502 | Hepatitis B Vaccine 27 | Emergency | alerts 1 | score 170 | INSUFFICIENT
+NOTICE:  3. prescription 68259 | Trastuzumab 49 | Emergency | alerts 1 | score 170 | AVAILABLE
+NOTICE:  4. prescription 69954 | Methadone 120 | Emergency | alerts 1 | score 170 | AVAILABLE
+NOTICE:  5. prescription 53615 | Infliximab 142 | Emergency | alerts 0 | score 130 | AVAILABLE
+NOTICE:  Dispensed: 5, skipped: 1
+DO
+```
+
+
+**אחרי:** 5 מרשמים נופקו ו-1 דולג, עם הסיבה:
+
+![dispense_log לאחר ההרצה](screenshots/06-set1-log-after.png)
+
+*dispense_log לאחר ההרצה*
+
+![שורות חדשות ב-dispensing (מזהים 20001-20005)](screenshots/07-set1-dispensing.png)
+
+*שורות חדשות ב-dispensing (מזהים 20001-20005)*
+
+הטריגר פתח בקשה, עם מלאי 0:
+
+![reorder_request בסטטוס Open](screenshots/08-set1-request-open.png)
+
+*reorder_request בסטטוס Open*
+
+לאחר המשלוח, הטריגר סגר את הבקשה:
+
+![reorder_request בסטטוס Closed, העמודה closedat מעודכנת](screenshots/09-set1-request-closed.png)
+
+*reorder_request בסטטוס Closed, העמודה closedat מעודכנת*
+
+**חריגה** - מחלקה שאינה קיימת:
+
+```
+NOTICE:  fn_dispensing_queue: Ward 999 does not exist
+
+ERROR:  Ward 999 does not exist
+CONTEXT:  PL/pgSQL function fn_dispensing_queue(integer) line 20 at RAISE
+SQL state: P0002
+```
+
+---
+
+# סט 2 - ריקול אצווה (Batch recall)
+
+אצווה (batch) היא קבוצה של אריזות שיוצרו יחד (העמודה `batchnumber` בטבלה `medwarehouse`). ריקול (החזרה) אומר שאצווה פגומה נחסמת וכל מי שקיבל ממנה תרופה מאותר.
+
+## 5. פונקציה `fn_trace_batch(p_batch)`
+
+**תיאור.** מחזירה **ref cursor** עם כל מטופל שקיבל תרופה מאצווה מסוימת, מהסיכון הגבוה לנמוך.
+
+- **מצביע מפורש עם פרמטר** עובר על המרשמים שנופקו מהאצווה.
+- עבור כל מטופל היא מצליבה את נתוני המעבדה: `HIGH` אם יש התראת מעבדה פתוחה ברמת Critical או High, `MEDIUM` אם יש תוצאת מעבדה חריגה לאחר תאריך הניפוק, אחרת `LOW`.
+- אצווה לא מוכרת מעלה `no_data_found`.
+
+
+<details>
+<summary>קוד: <code>fn_trace_batch.sql</code></summary>
+
+```sql
+-- ==================================================================
+-- fn_trace_batch(p_batch) - מי קיבל תרופה מאצווה מסוימת
+-- [סט 2 - ריקול] פונקציה 2 מתוך 2
+-- מחזירה ref cursor, מהסיכון הגבוה לנמוך. מעלה no_data_found עבור
+-- אצווה לא מוכרת. יש לקרוא בתוך טרנזקציה.
+-- סיכון: HIGH   - התראת מעבדה פתוחה ברמת Critical/High
+--        MEDIUM - תוצאת מעבדה חריגה מאז תאריך הניפוק
+--        LOW    - אף אחד מהם
+-- ==================================================================
+CREATE OR REPLACE FUNCTION fn_trace_batch(p_batch VARCHAR)
+RETURNS refcursor
+LANGUAGE plpgsql AS $$ DECLARE v_item     medwarehouse\%ROWTYPE; -- מצביע מפורש: מרשמים שנופקו מאצווה זו. cur_received CURSOR (p_inv INT) FOR SELECT pr.prescriptioncode, pr.patientid, pr.doctorid, p.wardid, p.firstname \vert{}\vert{} ' ' \vert{}\vert{} p.lastname AS patient_name, d.dispensedate FROM drawn_from df JOIN dispensing d    ON d.dispenseid  = df.dispenseid JOIN prescription pr ON pr.dispenseid = d.dispenseid JOIN patient p       ON p.id = pr.patientid WHERE df.inventoryid = p_inv AND d.dispensestatus <> 'Cancelled'; r          RECORD; v_abnormal INT; v_severe   BOOLEAN; v_result   refcursor := 'batch_trace'; BEGIN SELECT * INTO v_item FROM medwarehouse WHERE batchnumber = p_batch; IF NOT FOUND THEN RAISE EXCEPTION 'Batch \% does not exist', p_batch USING ERRCODE = 'no_data_found'; END IF;      DROP TABLE IF EXISTS tmp_trace; CREATE TEMP TABLE tmp_trace ( prescriptioncode INT, patientid CHAR(9), patient_name TEXT, wardid INT, doctorid CHAR(9), dispensedate DATE, abnormal_results INT, risk_level VARCHAR(10) );      FOR r IN cur_received(v_item.inventoryid) LOOP -- בדיקה בין-מערכתית: נתוני המעבדה של מטופל זה. SELECT COUNT(*) FILTER (WHERE tr.isabnormal AND tr.resultedat >= r.dispensedate), COALESCE(BOOL_OR(la.status = 'Open' AND la.severity IN ('Critical','High')), FALSE) INTO v_abnormal, v_severe FROM testorder o JOIN labtest lt         ON lt.orderid   = o.orderid JOIN testresult tr      ON tr.labtestid = lt.labtestid LEFT JOIN labalert la   ON la.resultid  = tr.resultid WHERE o.patientid = r.patientid;          INSERT INTO tmp_trace VALUES (r.prescriptioncode, r.patientid, r.patient_name, r.wardid, r.doctorid, r.dispensedate, v_abnormal, CASE WHEN v_severe THEN 'HIGH' WHEN v_abnormal > 0 THEN 'MEDIUM' ELSE 'LOW' END); END LOOP;      OPEN v_result FOR SELECT * FROM tmp_trace ORDER BY CASE risk_level WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 ELSE 3 END, dispensedate DESC, prescriptioncode; RETURN v_result; END; $$;
+```
+
+</details>
+
+![הפונקציה נוצרה](screenshots/10-set2-function.png)
+
+*הפונקציה נוצרה*
+
+## 6. פרוצדורה `pr_recall_batch(p_batch, p_reason, p_alerts, p_cancelled)`
+
+**תיאור.** מבצעת ריקול לאצווה פגומה.
+
+1. חוסמת את האצווה (`is_recalled`, סיבה, זמן).
+2. קוראת ל-`fn_trace_batch` ומכניסה התראה לרופא של כל מטופל שקיבל ממנה (`ON CONFLICT DO NOTHING`, כך שאין כפילויות).
+3. מטפלת במרשמים ממתינים של התרופה שעברה ריקול: אם תרופה דומה (אותו שם בסיסי, מינון וצורה) נמצאת במלאי באצווה תקינה, המרשם נשאר ממתין ומודפסת הודעה. אחרת הוא מבוטל.
+4. חריגות: סיבה ריקה, אצווה לא מוכרת, או אצווה שכבר עברה ריקול.
+
+
+<details>
+<summary>קוד: <code>pr_recall_batch.sql</code></summary>
+
+```sql
+-- ==================================================================
+-- pr_recall_batch - ריקול לאצווה פגומה
+-- [סט 2 - ריקול] פרוצדורה 2 מתוך 2
+-- 1. חוסמת את האצווה.
+-- 2. מתריעה לרופא של כל מטופל שקיבל אותה.
+-- 3. מטפלת במרשמים ממתינים: אם תרופה דומה נמצאת במלאי,
+--    המרשם נשאר Pending להחלטת הרוקח; אחרת הוא מבוטל.
+-- פלט: p_alerts, p_cancelled. אינה מבצעת commit.
+-- ==================================================================
+CREATE OR REPLACE PROCEDURE pr_recall_batch(
+    p_batch VARCHAR, p_reason TEXT,
+    INOUT p_alerts INT DEFAULT 0, INOUT p_cancelled INT DEFAULT 0)
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_item  medwarehouse%ROWTYPE;
+    v_trace refcursor;
+    t       RECORD;
+    w       RECORD;
+    v_rows  INT;
+    v_alt   VARCHAR(50);
+BEGIN
+    IF COALESCE(TRIM(p_reason), '') = '' THEN
+        RAISE EXCEPTION 'A recall reason is required';
+    END IF;
+
+    BEGIN
+        SELECT * INTO STRICT v_item FROM medwarehouse WHERE batchnumber = p_batch FOR UPDATE;
+    EXCEPTION
+        WHEN no_data_found THEN
+            RAISE EXCEPTION 'Batch % does not exist', p_batch USING ERRCODE = 'no_data_found';
+    END;
+    IF v_item.is_recalled THEN
+        RAISE EXCEPTION 'Batch % was already recalled', p_batch;
+    END IF;
+
+    UPDATE medwarehouse SET is_recalled = TRUE, recall_reason = p_reason, recalled_at = now()
+    WHERE inventoryid = v_item.inventoryid;
+
+    -- התראות עבור מטופלים שכבר קיבלו את האצווה.
+    p_alerts := 0;
+    v_trace := fn_trace_batch(p_batch);
+    LOOP
+        FETCH v_trace INTO t;
+        EXIT WHEN NOT FOUND;
+        INSERT INTO recall_alert (inventoryid, prescriptioncode, patientid, doctorid, risk_level, message)
+        VALUES (v_item.inventoryid, t.prescriptioncode, t.patientid, t.doctorid, t.risk_level,
+                format('Recall of batch %s: %s. Please contact %s.', p_batch, p_reason, t.patient_name))
+        ON CONFLICT (inventoryid, prescriptioncode) DO NOTHING;
+        GET DIAGNOSTICS v_rows = ROW_COUNT;
+        p_alerts := p_alerts + v_rows;
+    END LOOP;
+    CLOSE v_trace;
+
+    -- מרשמים ממתינים של תרופות המאוחסנות באצווה זו.
+    p_cancelled := 0;
+    FOR w IN
+        SELECT pr.prescriptioncode, pr.quantityrequested, m.medname, m.dosage, m.form
+        FROM prescription pr
+        JOIN medication m ON m.medicationcode = pr.medicationcode
+        WHERE m.inventoryid = v_item.inventoryid
+          AND pr.status = 'Pending' AND pr.dispenseid IS NULL
+        FOR UPDATE OF pr
+    LOOP
+        -- תרופה דומה: אותו שם בסיס, מינון וצורה, באצווה תקינה.
+        SELECT m2.medname INTO v_alt
+        FROM medication m2
+        JOIN medwarehouse mw ON mw.inventoryid = m2.inventoryid
+        WHERE regexp_replace(m2.medname, ' [0-9]+$', '') = regexp_replace(w.medname, ' [0-9]+$', '') AND m2.dosage = w.dosage AND m2.form = w.form AND NOT mw.is_recalled AND mw.expirationdate > CURRENT_DATE AND mw.quantityinstock >= w.quantityrequested LIMIT 1;          IF FOUND THEN RAISE NOTICE 'Prescription \%: similar medication available (\%)', w.prescriptioncode, v_alt; ELSE UPDATE prescription SET status = 'Cancelled' WHERE prescriptioncode = w.prescriptioncode; p_cancelled := p_cancelled + 1; END IF; END LOOP; END; $$;
+```
+
+</details>
+
+![הפרוצדורה נוצרה](screenshots/11-set2-procedure.png)
+
+*הפרוצדורה נוצרה*
+
+## 7. טריגר `trg_block_recalled` (BEFORE UPDATE)
+
+**תיאור.** עוצר כל עדכון שמפחית את המלאי של אצווה שעברה ריקול, כולל עדכון ידני, על ידי העלאת חריגה (exception).
+
+
+<details>
+<summary>קוד: <code>trg_block_recalled.sql</code></summary>
+
+```sql
+-- ==================================================================
+-- trg_block_recalled - אין להוציא מלאי מאצווה שעברה ריקול
+-- [סט 2 - ריקול] טריגר 2 מתוך 2 (BEFORE UPDATE)
+-- BEFORE UPDATE ב-medwarehouse; מגן גם מפני עדכונים ידניים.
+-- ==================================================================
+CREATE OR REPLACE FUNCTION trg_fn_block_recalled()
+RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD.is_recalled AND NEW.quantityinstock < OLD.quantityinstock THEN
+        RAISE EXCEPTION 'Batch % is recalled (%): dispensing is blocked',
+            OLD.batchnumber, OLD.recall_reason;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_block_recalled ON medwarehouse;
+CREATE TRIGGER trg_block_recalled
+BEFORE UPDATE ON medwarehouse
+FOR EACH ROW EXECUTE FUNCTION trg_fn_block_recalled();
+```
+
+</details>
+
+![הטריגר נוצר](screenshots/12-set2-trigger-block.png)
+
+*הטריגר נוצר*
+
+## 8. טריגר בונוס `trg_audit` (מעקב ביקורת עם JSONB)
+
+**תיאור.** פונקציית טריגר גנרית אחת שמתעדת מי שינה שורה, מתי, ואת השורה המלאה לפני ואחרי בפורמט JSONB. היא מוצמדת לטבלאות `medwarehouse` ו-`prescription`.
+
+
+<details>
+<summary>קוד: <code>trg_audit.sql</code></summary>
+
+```sql
+-- ==================================================================
+-- בונוס: trg_audit - מעקב ביקורת (audit trail) עם JSONB
+-- [סט 2 - ריקול] טריגר נוסף (בונוס)
+-- פונקציה גנרית אחת שמתעדת מי שינה שורה, מתי, ואת השורה
+-- המלאה לפני ואחרי. מוצמדת לשתי טבלאות.
+-- ==================================================================
+CREATE OR REPLACE FUNCTION trg_fn_audit()
+RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO audit_log (tablename, changedby, oldrow, newrow)
+    VALUES (TG_TABLE_NAME, current_user, to_jsonb(OLD), to_jsonb(NEW));
+    RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_audit_warehouse ON medwarehouse;
+CREATE TRIGGER trg_audit_warehouse AFTER UPDATE ON medwarehouse
+FOR EACH ROW EXECUTE FUNCTION trg_fn_audit();
+
+DROP TRIGGER IF EXISTS trg_audit_prescription ON prescription;
+CREATE TRIGGER trg_audit_prescription AFTER UPDATE ON prescription
+FOR EACH ROW EXECUTE FUNCTION trg_fn_audit();
+```
+
+</details>
+
+![טריגרי הביקורת נוצרו](screenshots/13-set2-trigger-audit.png)
+
+*טריגרי הביקורת נוצרו*
+
+כל ארבעת הטריגרים של הפרויקט קיימים:
+
+![pg_trigger](screenshots/14-set2-triggers-exist.png)
+
+*pg_trigger*
+
+## 9. תוכנית ראשית 2 - `main2.sql`
+
+**תיאור.** לוקחת את האצווה של המרשם הראשון שנופק על ידי `main1`, עוקבת אחריה, מבצעת לה ריקול ומציגה את התוצאות.
+
+1. התוכנית הראשית: מעקב, הדפסת 5 הראשונים, קריאה ל-`pr_recall_batch`.
+2. האצווה שעברה ריקול וההתראה לרופא.
+3. עדכון ידני של האצווה שעברה ריקול, אשר נחסם (השגיאה צפויה).
+4. בונוס: יומן הביקורת (audit trail).
+
+
+<details>
+<summary>קוד: <code>main2.sql</code></summary>
+
+```sql
+-- ==================================================================
+-- main2.sql - תוכנית ראשית 2: ריקול של אצווה ששימשה את main1
+-- [סט 2 - ריקול] תוכנית ראשית 2 מתוך 2
+-- יש להריץ חלק אחר חלק. יש להריץ את חלק 1 פעם אחת בלבד.
+-- ==================================================================
+
+-- חלק 1 - התוכנית הראשית.
+DO $$
+DECLARE
+    v_batch     medwarehouse.batchnumber%TYPE;
+    v_trace     refcursor;
+    t           RECORD;
+    i           INT := 0;
+    v_alerts    INT;
+    v_cancelled INT;
+BEGIN
+    -- האצווה של המרשם הראשון שנופק ב-main1.
+    SELECT mw.batchnumber INTO STRICT v_batch
+    FROM dispense_log l
+    JOIN prescription pr ON pr.prescriptioncode = l.prescriptioncode
+    JOIN drawn_from df   ON df.dispenseid = pr.dispenseid
+    JOIN medwarehouse mw ON mw.inventoryid = df.inventoryid
+    WHERE l.outcome = 'Dispensed'
+    ORDER BY l.logid LIMIT 1;
+
+    RAISE NOTICE '--- Trace of batch % (top 5) ---', v_batch;
+    v_trace := fn_trace_batch(v_batch);
+    LOOP
+        FETCH v_trace INTO t;
+        EXIT WHEN NOT FOUND OR i = 5;
+        i := i + 1;
+        RAISE NOTICE '%. % | ward % | prescription % | risk %',
+            i, t.patient_name, t.wardid, t.prescriptioncode, t.risk_level;
+    END LOOP;
+    CLOSE v_trace;
+
+    CALL pr_recall_batch(v_batch, 'Contamination found by the manufacturer', v_alerts, v_cancelled);
+    RAISE NOTICE 'Doctor alerts: %, prescriptions cancelled: %', v_alerts, v_cancelled;
+END $$;
+
+-- חלק 2 - האצווה שעברה ריקול (יש להריץ כל שאילתה בנפרד).
+SELECT inventoryid, batchnumber, quantityinstock, is_recalled, recall_reason
+FROM medwarehouse WHERE is_recalled;
+
+SELECT * FROM recall_alert ORDER BY alertid LIMIT 10;
+
+-- חלק 3 - עדכון ידני של אצווה שעברה ריקול (השגיאה צפויה).
+UPDATE medwarehouse SET quantityinstock = quantityinstock - 1 WHERE is_recalled;
+
+-- חלק 4 - בונוס: מעקב הביקורת (audit trail).
+SELECT auditid, tablename, changedby, changedat,
+       oldrow->>'status' AS old_status, newrow->>'status' AS new_status,
+       oldrow->>'is_recalled' AS old_recalled, newrow->>'is_recalled' AS new_recalled
+FROM audit_log ORDER BY auditid DESC LIMIT 10;
+```
+
+</details>
+
+**פלט התוכנית הראשית.** מטופל אחד קיבל את האצווה, עם סיכון `HIGH` בגלל התראת מעבדה קריטית. נשלחה התראה אחת ו-15 מרשמים ממתינים בוטלו:
+
+![main2.sql - הודעות](screenshots/16-set2-main-output.png)
+
+*main2.sql - הודעות*
+
+**האצווה עברה ריקול:**
+
+![medwarehouse: is_recalled = true](screenshots/17-set2-recalled-batch.png)
+
+*medwarehouse: is_recalled = true*
+
+**הרופא קיבל התראה:**
+
+![recall_alert](screenshots/18-set2-recall-alert.png)
+
+*recall_alert*
+
+**חריגה.** עדכון ידני של האצווה שעברה ריקול נחסם על ידי הטריגר:
+
+![שגיאה שהועלתה על ידי trg_block_recalled](screenshots/19-set2-blocked-error.png)
+
+*שגיאה שהועלתה על ידי trg_block_recalled*
+
+**מעקב ביקורת** - המרשמים השתנו מ-`Pending` ל-`Cancelled`:
+
+![audit_log](screenshots/20-set2-audit-trail.png)
+
+*audit_log*
+
+## 10. בונוס: בדיקות אוטומטיות - `tests.sql`
+
+**תיאור.** שש בדיקות באמצעות `ASSERT`: מלאי נמוך פותח בקשת הזמנה מחדש, חידוש מלאי סוגר אותה, ריקול חוסם את האצווה, לא ניתן לנפק מלאי שעבר ריקול, השינוי מתועד ביומן הביקורת, ואצווה לא מוכרת מעלה חריגה. הקובץ מסתיים ב-`ROLLBACK`, כך שבסיס הנתונים לא משתנה.
+
+
+<details>
+<summary>קוד: <code>tests.sql</code></summary>
+
+```sql
+-- ==================================================================
+-- בונוס: tests.sql - בדיקות אוטומטיות. יש להריץ את כל הקובץ.
+-- [סט 2 - ריקול] בדיקות נוספות (בונוס)
+-- כל בדיקה משתמשת ב-ASSERT; ה-ROLLBACK בסוף מבטל את כל השינויים.
+-- ==================================================================
+BEGIN;
+DO $$
+DECLARE
+    v_item     medwarehouse%ROWTYPE;
+    v_alerts   INT;
+    v_canceled INT;
+    v_blocked  BOOLEAN;
+BEGIN
+    SELECT * INTO STRICT v_item FROM medwarehouse
+    WHERE NOT is_recalled AND quantityinstock > minimumthreshold
+    ORDER BY inventoryid LIMIT 1;
+
+    UPDATE medwarehouse SET quantityinstock = 0 WHERE inventoryid = v_item.inventoryid;
+    ASSERT EXISTS (SELECT 1 FROM reorder_request
+                   WHERE inventoryid = v_item.inventoryid AND status = 'Open'),
+           'trg_reorder did not open a request';
+    RAISE NOTICE 'PASSED 1: low stock opens a reorder request';
+
+    UPDATE medwarehouse SET quantityinstock = v_item.quantityinstock WHERE inventoryid = v_item.inventoryid;
+    ASSERT NOT EXISTS (SELECT 1 FROM reorder_request
+                       WHERE inventoryid = v_item.inventoryid AND status = 'Open'),
+           'trg_reorder did not close the request';
+    RAISE NOTICE 'PASSED 2: restock closes the request';
+
+    CALL pr_recall_batch(v_item.batchnumber, 'Test recall', v_alerts, v_canceled);
+    ASSERT (SELECT is_recalled FROM medwarehouse WHERE inventoryid = v_item.inventoryid),
+           'batch was not marked as recalled';
+    RAISE NOTICE 'PASSED 3: recall blocks the batch';
+
+    v_blocked := FALSE;
+    BEGIN
+        UPDATE medwarehouse SET quantityinstock = quantityinstock - 1
+        WHERE inventoryid = v_item.inventoryid;
+    EXCEPTION WHEN raise_exception THEN
+        v_blocked := TRUE;
+    END;
+    ASSERT v_blocked, 'stock left a recalled batch';
+    RAISE NOTICE 'PASSED 4: recalled stock cannot be dispensed';
+
+    ASSERT EXISTS (SELECT 1 FROM audit_log WHERE tablename = 'medwarehouse'
+                   AND (newrow->>'inventoryid')::int = v_item.inventoryid),
+           'no audit row';
+    RAISE NOTICE 'PASSED 5: the change was audited';
+
+    v_blocked := FALSE;
+    BEGIN
+        PERFORM fn_trace_batch('NO-SUCH-BATCH');
+    EXCEPTION WHEN no_data_found THEN
+        v_blocked := TRUE;
+    END;
+    ASSERT v_blocked, 'unknown batch was accepted';
+    RAISE NOTICE 'PASSED 6: unknown batch raises an exception';
+END $$;
+ROLLBACK;
+```
+
+</details>
+
+![כל שש הבדיקות עברו בהצלחה](screenshots/15-set2-tests.png)
+
+*כל שש הבדיקות עברו בהצלחה*
+
+
+
+
+
+
