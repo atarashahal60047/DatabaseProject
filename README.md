@@ -1382,7 +1382,9 @@ CREATE TABLE IF NOT EXISTS audit_log (
 
 </details>
 
-![הרצת AlterTable.sql (חלק 1: טבלאות חדשות והרצף)](screenshots/01-set1-alter.png)
+<img width="1912" height="1002" alt="01-set1-alter" src="https://github.com/user-attachments/assets/d749cd22-44e5-40fc-92bb-c1cf56d81b1a" />
+
+
 
 *הרצת AlterTable.sql (חלק 1: טבלאות חדשות והרצף)*
 
@@ -1441,7 +1443,7 @@ LANGUAGE plpgsql AS $$ DECLARE -- מצביע מפורש: מרשמים ממתינ
 
 </details>
 
-![הפונקציה נוצרה](screenshots/02-set1-function.png)
+<img width="1902" height="1007" alt="02-set1-function" src="https://github.com/user-attachments/assets/52e4ba58-57ba-4b24-8897-42918dd3ba78" />
 
 *הפונקציה נוצרה*
 
@@ -1481,7 +1483,7 @@ LANGUAGE plpgsql AS $$ DECLARE v_queue  refcursor; q        RECORD; v_presc  pre
 
 </details>
 
-![הפרוצדורה נוצרה](screenshots/03-set1-procedure.png)
+<img width="1916" height="982" alt="03-set1-procedure" src="https://github.com/user-attachments/assets/c007f802-8d0d-4edc-ba4b-3d8dfc4989a5" />
 
 *הפרוצדורה נוצרה*
 
@@ -1522,7 +1524,8 @@ FOR EACH ROW EXECUTE FUNCTION trg_fn_reorder();
 
 </details>
 
-![הטריגר נוצר (ההודעה רק אומרת שלא היה טריגר ישן למחוק)](screenshots/04-set1-trigger.png)
+
+<img width="1916" height="955" alt="04-set1-trigger" src="https://github.com/user-attachments/assets/52e92102-b889-4c46-912c-b305de14b3f8" />
 
 *הטריגר נוצר (ההודעה רק אומרת שלא היה טריגר ישן למחוק)*
 
@@ -1583,7 +1586,7 @@ SELECT fn_dispensing_queue(999);
 
 **לפני:** היומן ריק.
 
-![dispense_log לפני ההרצה](screenshots/05-set1-log-before.png)
+<img width="1907" height="1016" alt="05-set1-log-before" src="https://github.com/user-attachments/assets/d3cb7930-9a47-4cc3-bf26-de0038c00071" />
 
 *dispense_log לפני ההרצה*
 
@@ -1611,23 +1614,24 @@ DO
 
 **אחרי:** 5 מרשמים נופקו ו-1 דולג, עם הסיבה:
 
-![dispense_log לאחר ההרצה](screenshots/06-set1-log-after.png)
+<img width="1286" height="367" alt="06-set1-log-after" src="https://github.com/user-attachments/assets/ad2e1fbd-55c5-4107-af70-36e2b93d76ae" />
 
 *dispense_log לאחר ההרצה*
 
-![שורות חדשות ב-dispensing (מזהים 20001-20005)](screenshots/07-set1-dispensing.png)
+<img width="1910" height="962" alt="07-set1-dispensing" src="https://github.com/user-attachments/assets/0f8eb833-31b7-4b7e-a00f-135ee2a9786b" />
 
 *שורות חדשות ב-dispensing (מזהים 20001-20005)*
 
 הטריגר פתח בקשה, עם מלאי 0:
 
-![reorder_request בסטטוס Open](screenshots/08-set1-request-open.png)
+<img width="1910" height="971" alt="08-set1-request-open" src="https://github.com/user-attachments/assets/d287f986-cf5a-48a1-b840-4363e1476465" />
 
 *reorder_request בסטטוס Open*
 
 לאחר המשלוח, הטריגר סגר את הבקשה:
 
-![reorder_request בסטטוס Closed, העמודה closedat מעודכנת](screenshots/09-set1-request-closed.png)
+
+<img width="1907" height="962" alt="09-set1-request-closed" src="https://github.com/user-attachments/assets/f9dd8bf8-2788-455b-805d-37123a980427" />
 
 *reorder_request בסטטוס Closed, העמודה closedat מעודכנת*
 
@@ -1676,7 +1680,7 @@ LANGUAGE plpgsql AS $$ DECLARE v_item     medwarehouse\%ROWTYPE; -- מצביע �
 
 </details>
 
-![הפונקציה נוצרה](screenshots/10-set2-function.png)
+<img width="1907" height="912" alt="10-set2-function" src="https://github.com/user-attachments/assets/c450219e-70f2-4058-a570-38cc0e714430" />
 
 *הפונקציה נוצרה*
 
@@ -1766,7 +1770,7 @@ BEGIN
 
 </details>
 
-![הפרוצדורה נוצרה](screenshots/11-set2-procedure.png)
+<img width="1292" height="872" alt="11-set2-procedure" src="https://github.com/user-attachments/assets/172ccd9a-4264-44fb-b77f-83db7ee4be02" />
 
 *הפרוצדורה נוצרה*
 
@@ -1804,7 +1808,8 @@ FOR EACH ROW EXECUTE FUNCTION trg_fn_block_recalled();
 
 </details>
 
-![הטריגר נוצר](screenshots/12-set2-trigger-block.png)
+
+<img width="1321" height="877" alt="12-set2-trigger-block" src="https://github.com/user-attachments/assets/fae21457-c8d9-4372-ba20-5d74711c1204" />
 
 *הטריגר נוצר*
 
@@ -1844,13 +1849,14 @@ FOR EACH ROW EXECUTE FUNCTION trg_fn_audit();
 
 </details>
 
-![טריגרי הביקורת נוצרו](screenshots/13-set2-trigger-audit.png)
+
+<img width="1287" height="902" alt="13-set2-trigger-audit" src="https://github.com/user-attachments/assets/f3fdf653-da13-49f6-bf2f-765165bc0c2c" />
 
 *טריגרי הביקורת נוצרו*
 
 כל ארבעת הטריגרים של הפרויקט קיימים:
 
-![pg_trigger](screenshots/14-set2-triggers-exist.png)
+<img width="1297" height="837" alt="14-set2-triggers-exist" src="https://github.com/user-attachments/assets/bbf47669-b50a-497f-b758-8244749218f8" />
 
 *pg_trigger*
 
@@ -1928,31 +1934,33 @@ FROM audit_log ORDER BY auditid DESC LIMIT 10;
 
 **פלט התוכנית הראשית.** מטופל אחד קיבל את האצווה, עם סיכון `HIGH` בגלל התראת מעבדה קריטית. נשלחה התראה אחת ו-15 מרשמים ממתינים בוטלו:
 
-![main2.sql - הודעות](screenshots/16-set2-main-output.png)
+<img width="1297" height="837" alt="16-set2-main-output" src="https://github.com/user-attachments/assets/9f2ef3b5-b2c1-49c3-a0f6-774c3f85bd10" />
 
 *main2.sql - הודעות*
 
 **האצווה עברה ריקול:**
 
-![medwarehouse: is_recalled = true](screenshots/17-set2-recalled-batch.png)
+<img width="1295" height="867" alt="17-set2-recalled-batch" src="https://github.com/user-attachments/assets/bc75ccc6-11d7-4025-9ed4-d015fa953ce2" />
+
 
 *medwarehouse: is_recalled = true*
 
 **הרופא קיבל התראה:**
 
-![recall_alert](screenshots/18-set2-recall-alert.png)
+<img width="1487" height="851" alt="18-set2-recall-alert" src="https://github.com/user-attachments/assets/58b63f1d-c81c-4b21-9114-a534c2d59cfd" />
 
 *recall_alert*
 
 **חריגה.** עדכון ידני של האצווה שעברה ריקול נחסם על ידי הטריגר:
 
-![שגיאה שהועלתה על ידי trg_block_recalled](screenshots/19-set2-blocked-error.png)
+
+<img width="1495" height="872" alt="19-set2-blocked-error" src="https://github.com/user-attachments/assets/2906f536-9ddb-4752-ad52-89ced117a0c5" />
 
 *שגיאה שהועלתה על ידי trg_block_recalled*
 
 **מעקב ביקורת** - המרשמים השתנו מ-`Pending` ל-`Cancelled`:
 
-![audit_log](screenshots/20-set2-audit-trail.png)
+<img width="1506" height="842" alt="20-set2-audit-trail" src="https://github.com/user-attachments/assets/432d3144-ebb6-4312-a8f1-a93b81a474a6" />
 
 *audit_log*
 
@@ -2028,7 +2036,7 @@ ROLLBACK;
 
 </details>
 
-![כל שש הבדיקות עברו בהצלחה](screenshots/15-set2-tests.png)
+<img width="1287" height="852" alt="15-set2-tests" src="https://github.com/user-attachments/assets/412e41ae-1b19-44f5-8faf-3a25d9f6e44c" />
 
 *כל שש הבדיקות עברו בהצלחה*
 
