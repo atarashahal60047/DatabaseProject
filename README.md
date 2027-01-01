@@ -1281,6 +1281,308 @@ LIMIT 10;
 
 
 
+```python
+import zipfile, os
+
+zip_path = "bonus_erd_package.zip"
+print("Exists:", os.path.exists(zip_path))
+if os.path.exists(zip_path):
+    with zipfile.ZipFile(zip_path, 'r') as zf:
+        for name in zf.namelist():
+            if name.endswith(('.md', '.sql', '.py')) and '__pycache__' not in name:
+                print("===", name, "===")
+                data = zf.read(name).decode('utf-8', errors='replace')
+                if name.endswith('.py'):
+                    print(data[:2000])
+                    print("... (len:", len(data), ")")
+                else:
+                    print(data)
+
+
+```
+
+```text
+Exists: True
+=== bonus_erd_package/bonus_erd/graphviz_erd/schema_erd_graphviz.py ===
+﻿import argparse
+import re
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Set, Tuple
+
+
+@dataclass
+class FKRef:
+    columns: List[str]
+    ref_table: str
+    ref_columns: List[str] = field(default_factory=list)
+    not_null: bool = False
+
+
+@dataclass
+class TableDef:
+    name: str
+    columns: List[str] = field(default_factory=list)
+    not_null_cols: Set[str] = field(default_factory=set)
+    unique_cols: Set[str] = field(default_factory=set)
+    pk_cols: List[str] = field(default_factory=list)
+    fks: List[FKRef] = field(default_factory=list)
+    kind: str = "regular"
+    source: str = "base"
+
+
+def _clean_ident(raw: str) -> str:
+    return raw.strip().strip('"`[]').split(".")[-1]
+
+
+def _norm_ident(raw: str) -> str:
+    return _clean_ident(raw).upper()
+
+
+def _split_top_level(body: str) -> List[str]:
+    parts, buf, depth = [], [], 0
+    in_quote: Optional[str] = None
+    for ch in body:
+        if ch in ("'", '"', "`") and (in_quote is None or in_quote == ch):
+            in_quote = None if in_quote == ch else ch
+        if in_quote is None:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            elif ch == "," and depth == 0:
+                parts.append("".join(buf).strip())
+                buf = []
+                continue
+        buf.append(ch)
+    if buf:
+        parts.append("".join(buf).strip())
+    return [p for p in parts if p]
+
+
+def parse_sql(sql_text: str, source_tag: str = "base") -> Dict[str, TableDef]:
+    cleaned = re.sub(r"--[^\n]*", "", sql_text)
+    cleaned = re.sub(r"/\*.*?\*/", "", cleaned, flags=re.S)
+    tables: Dict[str, TableDef] = {}
+    create_pattern = re.compile(
+        r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([`\x22\[]?[\w\.]+[`\x22\]]?)\s*\((.*?)\)\s*(?:ENGINE[^;]*|WITH[^;]*|TABLESPACE[^;]*)?;",
+        re.I | re.S,
+    )
+    for match in create_pattern.finditer(cleaned):
+        raw
+... (len: 16662 )
+=== bonus_erd_package/bonus_erd/outputs/erd_integrated_sample_summary.md ===
+# ERD Summary (erd_integrated_sample)
+
+| Table | Kind | Source | PK | FKs |
+|---|---|---|:---:|:---:|
+| `Hotel` | `regular` | `shared` | `hotel_id` | 0 |
+| `Room` | `weak` | `base` | `hotel_id, room_number` | 1 |
+| `VIPGuest` | `isa` | `base` | `guest_id` | 1 |
+| `Restaurant` | `regular` | `integrate` | `restaurant_id` | 1 |
+=== bonus_erd_package/bonus_erd/outputs/erd_sample_summary.md ===
+# ERD Summary (erd_sample)
+
+| Table | Kind | Source | PK | FKs |
+|---|---|---|:---:|:---:|
+| `Hotel` | `regular` | `base` | `hotel_id` | 0 |
+| `Room` | `weak` | `base` | `hotel_id, room_number` | 1 |
+| `VIPGuest` | `isa` | `base` | `guest_id` | 1 |
+=== bonus_erd_package/bonus_erd/README.md ===
+# Bonus ERD (ERDPlus-Style JPG Generator)
+
+## Folder Structure
+- `schema_erd.py` — Generic reverse-engineering script for any `CREATE TABLE` SQL file.
+- `outputs/` — Generated `.jpg` diagrams and summary `.md` files.
+
+## Run (Single Schema)
+```powershell
+python .\bonus_erd\schema_erd.py .\bonus_erd\sample_create_tables.sql --out .\bonus_erd\outputs --name erd_sample
+
+```
+
+## Run (Merged / Integrated View)
+
+```powershell
+python .\bonus_erd\schema_erd.py .\bonus_erd\sample_create_tables.sql --integrate .\bonus_erd\sample_integrate.sql --out .\bonus_erd\outputs --name erd_integrated_sample
+
+```
+
+=== bonus_erd_package/bonus_erd/sample_create_tables.sql ===
+CREATE TABLE Hotel (
+hotel_id INT PRIMARY KEY,
+name VARCHAR(100) NOT NULL,
+city VARCHAR(50)
+);
+
+CREATE TABLE Room (
+hotel_id INT NOT NULL,
+room_number VARCHAR(10) NOT NULL,
+beds INT NOT NULL,
+PRIMARY KEY (hotel_id, room_number),
+FOREIGN KEY (hotel_id) REFERENCES Hotel(hotel_id)
+);
+
+CREATE TABLE VIPGuest (
+guest_id INT PRIMARY KEY,
+tier VARCHAR(20) NOT NULL,
+FOREIGN KEY (guest_id) REFERENCES Hotel(hotel_id)
+);
+
+=== bonus_erd_package/bonus_erd/sample_integrate.sql ===
+CREATE TABLE Hotel (
+hotel_id INT PRIMARY KEY,
+brand VARCHAR(50)
+);
+
+CREATE TABLE Restaurant (
+restaurant_id INT PRIMARY KEY,
+hotel_id INT NOT NULL,
+cuisine VARCHAR(50),
+FOREIGN KEY (hotel_id) REFERENCES Hotel(hotel_id)
+);
+
+=== bonus_erd_package/bonus_erd/schema_erd.py ===
+﻿import argparse
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Set, Tuple
+from PIL import Image, ImageDraw, ImageFont
+
+@dataclass
+class FKRef:
+columns: List[str]
+ref_table: str
+ref_columns: List[str] = field(default_factory=list)
+not_null: bool = False
+
+@dataclass
+class TableDef:
+name: str
+columns: List[str] = field(default_factory=list)
+not_null_cols: Set[str] = field(default_factory=set)
+unique_cols: Set[str] = field(default_factory=set)
+pk_cols: List[str] = field(default_factory=list)
+fks: List[FKRef] = field(default_factory=list)
+kind: str = "regular"
+source: str = "base"
+
+def _clean_ident(raw: str) -> str:
+return raw.strip().strip('"`[]').split(".")[-1]
+
+def _norm_ident(raw: str) -> str:
+return _clean_ident(raw).upper()
+
+def _split_top_level(body: str) -> List[str]:
+parts, buf, depth = [], [], 0
+in_quote: Optional[str] = None
+for ch in body:
+if ch in ("'", '"', "`") and (in_quote is None or in_quote == ch):
+in_quote = None if in_quote == ch else ch
+if in_quote is None:
+if ch == "(":
+depth += 1
+elif ch == ")":
+depth -= 1
+elif ch == "," and depth == 0:
+parts.append("".join(buf).strip())
+buf = []
+continue
+buf.append(ch)
+if buf:
+parts.append("".join(buf).strip())
+return [p for p in parts if p]
+
+def parse_sql(sql_text: str, source_tag: str = "base") -> Dict[str, TableDef]:
+cleaned = re.sub(r"--[^\n]*", "", sql_text)
+cleaned = re.sub(r"/*.*?*/", "", cleaned, flags=re.S)
+tables: Dict[str, TableDef] = {}
+create_pattern = re.compile(
+r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([`\x22\[]?[\w\.]+[`\x22]]?)\s*$(.*?)$\s*(?:ENGINE[^;]*|WITH[^;]*|TABLESPACE[^;]*)?;",
+
+... (len: 32148 )
+
+```
+
+```markdown
+# בונוס: יצירת ERD משולב וויזואלי (Pillow → Graphviz)
+
+## מטרת הבונוס
+המטרה המרכזית של הבונוס היא להפוך את תרשים ה-ERD של מסד הנתונים להרבה יותר **ויזואלי, קריא ומובן** — הן עבור סכמה בודדת (קובץ יצירת טבלאות) והן עבור מודל משולב (שילוב קובץ יצירת טבלאות עם קובץ אינטגרציה), תוך זיהוי ברור של ישויות משותפות, היררכיית `ISA`, קשרי `M:N`, קרדינליות (`1:1`, `1:N`) וקשרים שנוספו בשלב האינטגרציה[cite: 1, 2, 3, 4].
+
+---
+
+## מבנה החבילה (`bonus_erd_package`)
+* `schema_erd.py` — סקריפט Python ראשוני (מבוסס `Pillow`) להנדסה לאחור של קובץ `CREATE TABLE` בודד או שילוב עם קובץ אינטגרציה (`--integrate`)[cite: 4].
+* `sample_create_tables.sql` ו-`sample_integrate.sql` — קובצי דוגמה לבדיקה מהירה של הסקריפט הראשוני[cite: 4].
+* `outputs/` — תוצרי הניסיונות והגרסאות של `Pillow` (כולל `erd_sample.jpg`, `erd_integrated_sample.jpg`, `erd_stage1_create_tables.png`, `erd_clean_unified.jpg`, סדרת `stage_integrated_erd_*.jpg` וקובצי סיכום `.md`)[cite: 4].
+* `graphviz_erd/` — המעבר ל-Graphviz[cite: 1, 2, 3, 4]:
+  * `schema_erd_graphviz.py` — סקריפט ה-Python המייצר קובץ `.dot`, `.svg` ו-`.png` עם תמיכה בדגלים (`--shared`, `--no-fk-shared`, `--mn-tables`, `--rel-overrides`, `--extra-edges`)[cite: 1, 3, 4].
+  * `dot/erd_integrated_gv.dot` — קובץ ה-DOT של התרשים המשולב[cite: 4].
+  * `outputs/erd_integrated_gv.png` ו-`outputs/erd_integrated_gv.svg` — התוצרים שנוצרו ישירות מ-Graphviz[cite: 1, 2, 3, 4].
+  * `comparison/erd_integrated_gv.png` — העותק הסופי המיועד להשוואה[cite: 3, 4].
+
+---
+
+## השתלשלות העבודה: מ-Pillow ל-Graphviz
+
+### שלב 1 — הסקריפט הראשוני ב-Python (`schema_erd.py`)
+בהתחלה בנינו סקריפט ב-Python שמקבל קובץ `SQL` של יצירת טבלאות (`CREATE TABLE`) ומייצר ממנו ERD (כפי שהודגם על `sample_create_tables.sql` → `erd_sample.jpg` ו-`erd_sample_summary.md`), ולאחר מכן הרחבנו אותו לקבל גם קובץ אינטגרציה (`--integrate`) כדי ליצור ERD משולב של שתי הסכמות 
+
+> <img width="3426" height="1776" alt="erd_stage1_create_tables" src="https://github.com/user-attachments/assets/91b12a5d-b500-4cb8-a58e-c58f6e28131e" />
+
+<img width="6526" height="1831" alt="erd_clean_png" src="https://github.com/user-attachments/assets/fbcd64a0-dd1d-49fe-ab98-448db6b57891" />
+
+
+
+### שלב 2 — ניסיונות ליטוש ב-`Pillow` וחוסר שביעות רצון מהתוצאה
+במהלך העבודה על הסכמה המלאה ניסינו לשפר את הנראות בתוך `outputs/`. למרות ההתקדמות, עדיין לא היינו מסופקים מהצפיפות, מהניתוב ומהקריאות הכוללת של המודל המשולב, ולכן החלטנו לעבור למנוע תרשימים ייעודי ב-Graphviz
+
+
+### שלב 3 — המעבר ל-Graphviz והרחבת הסמנטיקה
+עברנו ל-`graphviz_erd/schema_erd_graphviz.py` והפעלנו אותו על סכמת הבסיס והאינטגרציה תוך התאמות סמנטיות וויזואליות:
+* שמירה על `DOCTOR` ו-`PATIENT` כישויות משותפות ללא כפילות קשרי FK ישירים (`--shared`, `--no-fk-shared`).
+* הצגת `DRAWN_FROM` כמעוין `M:N` (`--mn-tables "DRAWN_FROM"`).
+* עדכון הקשר בין `TESTRESULT` ל-`LABTEST` ל-`1:1` (`--rel-overrides "TESTRESULT>LABTEST=1:1"`).
+* הוספת קשרים מקווקווים מאוחרים (`TESTORDER` → `WARD` ו-`PRESCRIPTION` → `TESTORDER`) באמצעות `--extra-edges`, ואימות השורות ב-`dot/erd_integrated_gv.dot` באמצעות `Select-String`.
+
+
+
+---
+
+## התוצאה הסופית
+<img width="1972" height="1949" alt="erd_integrated_gv" src="https://github.com/user-attachments/assets/bb3f869d-30c5-4c31-952c-3fa162b879cb" />
+
+
+
+## מפה לקריאת תרשים ה-ERD (מקרא)
+
+### צבעי ישויות (מקור הטבלה)
+* **מלבן כתום (מסגרת כפולה):** ישויות משותפות לשני המודלים (`DOCTOR`, `PATIENT`)[cite: 1, 3].
+* **מלבן כחול:** ישויות מתחום בית המרקחת והמלאי (כמו `MEDICATION`, `PRESCRIPTION`, `DISPENSING`, `MEDWAREHOUSE`, `WARD`)[cite: 1, 3].
+* **מלבן ירוק:** ישויות מתחום המעבדה (כמו `TESTORDER`, `LABTEST`, `TESTTYPE`, `TESTRESULT`, `LABALERT`, `LABTECHNICIAN`)[cite: 1, 3].
+* **מעוין כתום/זהב:** קשר רבים-לרבים (`M:N`) שנוצר מטבלה מקשרת (`DRAWN_FROM`)[cite: 1, 3].
+
+### סוגי קווים וקשרים
+* **קו רציף ירוק-טורקיז:** קשר יחיד-לרבים (`1:N`) רגיל בין טבלאות (מפתח זר)[cite: 1, 3].
+* **קו סגול עם תווית `ISA` / `sub`:** קשר ירושה (`ISA`) מהיררכיית התרופות (`FRIDGEMED`, `REGULARMED`, `SPECIALMED` → `MEDICATION`)[cite: 1, 3].
+* **קו מקווקו כחול:** קשר חד-חד-ערכי (`1:1`), כמו `TESTRESULT` ↔ `LABTEST`[cite: 1, 3].
+* **קו מנוקד חום/זהב:** קשתות של קשר רבים-לרבים (`M:N`) היוצאות ממעוין `DRAWN_FROM` אל `DISPENSING` ואל `MEDWAREHOUSE`[cite: 1, 3].
+* **קו מקווקו ירוק-טורקיז:** קשרים מאוחרים שנוספו בשלב האינטגרציה (`post-integ`): `TESTORDER` → `WARD` ו-`PRESCRIPTION` → `TESTORDER`[cite: 1, 3].
+
+### סימונים בתוך הטבלאות
+* **`PK`:** מפתח ראשי (Primary Key)[cite: 1, 3].
+* **`FK`:** מפתח זר (Foreign Key)[cite: 1, 3].
+* **`1` / `N` / `M` בקצוות הקווים:** הקרדינליות של הקשר[cite: 1, 3].
+* **`+X more`:** קיימות עמודות נוספות בטבלה שלא הוצגו כדי לשמור על תרשים קומפקטי וקריא[cite: 1, 3].
+
+
+
+
+
+```
 
 # שלב 4 - תוכניות PL/pgSQL
 
