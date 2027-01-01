@@ -54,6 +54,7 @@ JOIN patient p    ON p.ID = o.PatientID;
 
 SELECT * FROM v_lab_results LIMIT 10;
 
+
 -- Query 2.1: percentage of abnormal results per test type
 SELECT TestName, Category,
        COUNT(*) AS total_results,
